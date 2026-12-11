@@ -3,8 +3,9 @@
 # Smoke tests for the postfix_hass add-on.
 #
 # Builds the add-on image and starts it the way the Supervisor does (s6-overlay
-# /init, options in /data/options.json, /ssl, /share and /config mounted) for
-# every scenario in tests/postfix_hass/scenarios/, then checks that:
+# /init, /data, /ssl, /share and /config mounted, options served by a mocked
+# Supervisor API, see mock_supervisor.py) for every scenario in
+# tests/postfix_hass/scenarios/, then checks that:
 #   - the generated configuration passes `postfix check`;
 #   - no Berkeley DB (hash:/btree:) table is referenced;
 #   - SMTP answers on port 25 and accepts a message into the queue;
@@ -16,6 +17,7 @@
 #   ARCH        build.yaml architecture to use (default: amd64)
 #   IMAGE       image tag (default: local/postfix_hass:test)
 #   SKIP_BUILD  set to 1 to reuse an already built IMAGE
+#   MOCK_IMAGE  image used to run mock_supervisor.py (default: python:3-alpine)
 # Requirements: docker, python3, openssl
 # ==============================================================================
 set -euo pipefail
@@ -25,8 +27,11 @@ ADDON_DIR="${ROOT_DIR}/postfix_hass"
 TEST_DIR="${ROOT_DIR}/tests/postfix_hass"
 ARCH="${ARCH:-amd64}"
 IMAGE="${IMAGE:-local/postfix_hass:test}"
+MOCK_IMAGE="${MOCK_IMAGE:-python:3-alpine}"
 
 CONTAINER=""
+MOCK=""
+NETWORK=""
 WORK_DIR=""
 FAILED=0
 
@@ -41,6 +46,14 @@ cleanup() {
     if [[ -n "${CONTAINER}" ]]; then
         docker rm -f "${CONTAINER}" > /dev/null 2>&1 || true
         CONTAINER=""
+    fi
+    if [[ -n "${MOCK}" ]]; then
+        docker rm -f "${MOCK}" > /dev/null 2>&1 || true
+        MOCK=""
+    fi
+    if [[ -n "${NETWORK}" ]]; then
+        docker network rm "${NETWORK}" > /dev/null 2>&1 || true
+        NETWORK=""
     fi
     if [[ -n "${WORK_DIR}" ]]; then
         # Files in the work dir are created by root inside the container
@@ -186,7 +199,22 @@ run_scenario() {
         "prepare_${scenario}"
     fi
 
+    NETWORK="postfix_hass_test_${scenario}_$$"
+    docker network create "${NETWORK}" > /dev/null
+    MOCK=$(docker run -d --network "${NETWORK}" --network-alias supervisor \
+        -v "${TEST_DIR}/mock_supervisor.py:/mock_supervisor.py:ro" \
+        -v "${options}:/options.json:ro" \
+        "${MOCK_IMAGE}" python3 /mock_supervisor.py /options.json)
+    for _ in $(seq 30); do
+        if docker logs "${MOCK}" 2>&1 | grep 'ready' > /dev/null; then
+            break
+        fi
+        sleep 1
+    done
+
     CONTAINER=$(docker run -d \
+        --network "${NETWORK}" \
+        -e SUPERVISOR_TOKEN=smoke-test \
         -v "${WORK_DIR}/data:/data" \
         -v "${WORK_DIR}/ssl:/ssl:ro" \
         -v "${WORK_DIR}/share:/share" \

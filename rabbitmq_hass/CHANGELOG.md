@@ -1,5 +1,13 @@
 <!-- https://developers.home-assistant.io/docs/add-ons/presentation#keeping-a-changelog -->
 
+## 4.2.7-ha2
+
+- Backups are now taken with the add-on stopped (`backup: cold`), so the node database in a backup is always consistent
+- Fix: `log_level` `critical` or `none`, or an empty `log_level`, made the add-on fail on startup
+- Fix: port 25672 description (Erlang distribution, not epmd)
+- Remove redundant `boot: auto` (it is the default)
+- Add add-on documentation (`DOCS.md`) and option descriptions for the configuration UI
+
 ## 4.2.7-ha1
 
 - Update RabbitMQ 4.2.6 → 4.2.7 — `4.2.6-r0` was removed from the Alpine 3.23 repository, so the image could not be built anymore

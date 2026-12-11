@@ -20,7 +20,6 @@ done
 bashio::log.info "Running users-rabbitmq script..."
 
 # read users from configuration.yaml
-declare -a users
 users=$(bashio::config 'users')
 
 # Get current users from RabbitMQ
@@ -37,7 +36,7 @@ for row in $(bashio::jq "${users}" '. | @base64'); do
     TAGS=$(_jq '.tags // "none"')
 
     # check if user already exists
-    if [[ " ${CURRENT_USERS} " =~ " ${USERNAME} " ]]; then
+    if [[ " ${CURRENT_USERS} " == *" ${USERNAME} "* ]]; then
         bashio::log.info "Update password for user: ${USERNAME}..."
         rabbitmqctl change_password "${USERNAME}" "${PASSWORD}"
     else

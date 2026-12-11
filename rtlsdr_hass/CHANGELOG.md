@@ -1,5 +1,10 @@
 <!-- https://developers.home-assistant.io/docs/add-ons/presentation#keeping-a-changelog -->
 
+## 2.0.2-ha4
+
+- Remove redundant `boot: auto` (it is the default)
+- Add add-on documentation (`DOCS.md`) and option descriptions for the configuration UI
+
 ## 2.0.2-ha3
 
 - Move the s6-overlay `user` bundle to `/etc/s6-overlay/user-bundles.d` — removes the "defining user bundles in /etc/s6-overlay/s6-rc.d is deprecated" warning on startup

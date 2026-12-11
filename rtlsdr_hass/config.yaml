@@ -1,5 +1,5 @@
 ---
-version: 2.0.2-ha3
+version: 2.0.2-ha4
 slug: rtlsdr_hass
 name: RTL-SDR TCP Server
 description: >-
@@ -11,7 +11,6 @@ arch:
 init: false
 usb: true
 startup: services
-boot: auto
 privileged:
   - NET_ADMIN
   - SYS_ADMIN

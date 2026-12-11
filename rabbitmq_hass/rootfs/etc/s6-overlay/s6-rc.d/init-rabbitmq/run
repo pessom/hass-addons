@@ -6,7 +6,18 @@
 
 set -e
 
-bashio::log.level "$(bashio::config 'log_level')"
+# ── Log level ────────────────────────────────────────────────────────────────
+# RabbitMQ levels (critical, none) differ from bashio levels (fatal, off)
+LOG_LEVEL="info"
+if bashio::config.has_value 'log_level'; then
+    LOG_LEVEL=$(bashio::config 'log_level')
+fi
+case "${LOG_LEVEL}" in
+    critical) bashio::log.level "fatal" ;;
+    none) bashio::log.level "off" ;;
+    *) bashio::log.level "${LOG_LEVEL}" ;;
+esac
+
 bashio::log.info "Running init script..."
 
 RABBITMQ_CONFIG="/data/config"
@@ -39,7 +50,6 @@ if [ ! -d "${RABBITMQ_DATA_DIR}" ]; then
 fi
 
 # ── Apply log level from HA config ───────────────────────────────────────────
-LOG_LEVEL=$(bashio::config 'log_level')
 sed -i "s|^log.console.level = .*|log.console.level = ${LOG_LEVEL}|" "${RABBITMQ_CONFIG}/rabbitmq.conf"
 
 # ── Enable plugins ────────────────────────────────────────────────────────────

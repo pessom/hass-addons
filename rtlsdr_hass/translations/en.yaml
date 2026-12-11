@@ -1,0 +1,25 @@
+---
+configuration:
+  port:
+    name: Port
+    description: TCP port rtl_tcp listens on inside the add-on.
+  gain:
+    name: Gain (dB)
+    description: Tuner gain in dB, e.g. 29.7. Leave empty or set 0 for automatic gain.
+  ppm:
+    name: Frequency correction (ppm)
+    description: Frequency correction of the dongle oscillator in parts per million.
+  device_index:
+    name: Device
+    description: Index or serial number of the dongle when more than one is connected.
+  sample_rate:
+    name: Sample rate (Hz)
+    description: Sample rate in Hz, e.g. 2048000.
+  bias_t:
+    name: Bias-T
+    description: Power an active antenna or LNA through the coax cable (supported dongles only).
+  direct_sampling:
+    name: Direct sampling
+    description: Enable direct sampling mode for HF reception (supported dongles only).
+network:
+  1234/tcp: rtl_tcp server port

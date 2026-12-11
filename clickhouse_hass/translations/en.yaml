@@ -1,0 +1,65 @@
+---
+configuration:
+  http_port:
+    name: HTTP port
+    description: Port of the HTTP interface inside the add-on (default 8124). Leave empty to disable it.
+  tcp_port:
+    name: Native TCP port
+    description: Port of the native protocol used by clickhouse-client and most drivers (default 9000). Leave empty to disable it.
+  mysql_port:
+    name: MySQL protocol port
+    description: Enables the MySQL compatible interface on this port (usually 9004).
+  postgresql_port:
+    name: PostgreSQL protocol port
+    description: Enables the PostgreSQL compatible interface on this port (usually 9005).
+  logging:
+    name: Logging
+    description: Server log settings.
+    fields:
+      level:
+        name: Log level
+        description: Verbosity of the server log.
+      log_queries:
+        name: Log queries
+        description: Write every query to system.query_log.
+  performance:
+    name: Performance
+    description: Resource limits of the server.
+    fields:
+      max_connections:
+        name: Max connections
+        description: Maximum number of inbound connections.
+      max_concurrent_queries:
+        name: Max concurrent queries
+        description: Maximum number of queries processed at the same time.
+      max_server_memory_usage:
+        name: Max memory usage (bytes)
+        description: Hard memory limit of the server in bytes. 0 means automatic.
+      max_server_memory_usage_to_ram_ratio:
+        name: Max memory usage ratio
+        description: Memory limit as a fraction of the host RAM, e.g. 0.5.
+      background_pool_size:
+        name: Background pool size
+        description: Number of threads for background merges and mutations.
+  security:
+    name: Security
+    description: Access control.
+    fields:
+      default_password:
+        name: Password of the default user
+        description: Strongly recommended. Without a password anyone in your network can access the database.
+  storage:
+    name: Storage
+    description: Protection against accidental data removal.
+    fields:
+      max_table_size_to_drop:
+        name: Max table size to drop (bytes)
+        description: DROP TABLE is refused for larger tables. 0 disables the protection.
+      max_partition_size_to_drop:
+        name: Max partition size to drop (bytes)
+        description: DROP PARTITION is refused for larger partitions. 0 disables the protection.
+network:
+  8124/tcp: HTTP port
+  9000/tcp: TCP (native) port
+  9004/tcp: MySQL protocol port
+  9005/tcp: PostgreSQL protocol port

@@ -318,16 +318,22 @@ newaliases
 bashio::log.info "Aliases loaded."
 
 # ── Fix queue directory permissions ──────────────────────────────────────────
-# postfix:postfix = 207:207, postdrop = 208
+# The queue in /data/postfix survives add-on updates, but the postfix and
+# postdrop system accounts get their uid/gid dynamically when the image is
+# built. Re-apply ownership by name on every start so queued mail stays
+# readable when the ids change between images.
+QUEUE_DIR=$(postconf -h queue_directory)
+mkdir -p "${QUEUE_DIR}"
+chown root:root "${QUEUE_DIR}"
+chmod 755 "${QUEUE_DIR}"
 for dir in active bounce corrupt defer deferred flush hold incoming private saved trace; do
-    mkdir -p "/var/spool/postfix/${dir}"
-    chown 207:207 "/var/spool/postfix/${dir}"
-    chmod 700 "/var/spool/postfix/${dir}"
+    mkdir -p "${QUEUE_DIR}/${dir}"
+    chown -R postfix:postfix "${QUEUE_DIR}/${dir}"
+    chmod 700 "${QUEUE_DIR}/${dir}"
 done
-mkdir -p /var/spool/postfix/maildrop
-chown 207:208 /var/spool/postfix/maildrop
-chmod 730 /var/spool/postfix/maildrop
-mkdir -p /var/spool/postfix/public
-chown 207:208 /var/spool/postfix/public
-chmod 710 /var/spool/postfix/public
+mkdir -p "${QUEUE_DIR}/maildrop" "${QUEUE_DIR}/public"
+chown postfix:postdrop "${QUEUE_DIR}/maildrop" "${QUEUE_DIR}/public"
+chgrp -R postdrop "${QUEUE_DIR}/maildrop"
+chmod 730 "${QUEUE_DIR}/maildrop"
+chmod 710 "${QUEUE_DIR}/public"
 bashio::log.info "Queue permissions set."

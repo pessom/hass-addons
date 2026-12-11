@@ -1,5 +1,9 @@
 <!-- https://developers.home-assistant.io/docs/add-ons/presentation#keeping-a-changelog -->
 
+## 3.11.8-ha3
+
+- Fix: queue permissions were applied to `/var/spool/postfix` with hard-coded ids instead of the persistent queue in `/data/postfix`; ownership is now restored by user name on every start, so queued mail stays readable after updates
+
 ## 3.11.8-ha2
 
 - Move the s6-overlay `user` bundle to `/etc/s6-overlay/user-bundles.d` — removes the "defining user bundles in /etc/s6-overlay/s6-rc.d is deprecated" warning on startup

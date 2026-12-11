@@ -45,7 +45,7 @@ Data is persisted in `/data/clickhouse/` and survives addon restarts and updates
 
 Full-featured SMTP server with support for relay, TLS and SASL authentication.
 
-**Supported architectures:** aarch64, amd64, armhf, armv7, i386
+**Supported architectures:** aarch64, amd64
 
 **Ports:**
 | Port | Protocol | Description |
@@ -65,6 +65,8 @@ Full-featured SMTP server with support for relay, TLS and SASL authentication.
 - `ports.submission_enabled` / `ports.smtps_enabled` — enable ports 587/465
 
 Mail aliases are stored in `/config/postfix/aliases` (editable via File Editor addon). A default file is created on first start.
+
+Lookup tables must use `lmdb:` (or `texthash:`, `pcre:`, `regexp:`) — Berkeley DB `hash:`/`btree:` is not available since `3.11.8-ha1`. See [`postfix_hass/DOCS.md`](postfix_hass/DOCS.md) for the full documentation.
 
 ---
 

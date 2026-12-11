@@ -1,0 +1,38 @@
+{
+  "log_level": "info",
+  "general": {
+    "hostname": ""
+  },
+  "network": {
+    "inet_interfaces": "all",
+    "inet_protocols": "ipv4",
+    "mynetworks": [],
+    "relay_domains": []
+  },
+  "tls": {
+    "smtpd_cert_file": "/ssl/fullchain.pem",
+    "smtpd_key_file": "/ssl/privkey.pem",
+    "smtp_cert_file": "/ssl/fullchain.pem",
+    "smtp_key_file": "/ssl/privkey.pem"
+  },
+  "ports": {
+    "submission_enabled": false,
+    "smtps_enabled": false
+  },
+  "sasl": {
+    "smtp_enabled": false,
+    "smtpd_enabled": false
+  },
+  "limits": {},
+  "virtual": {
+    "alias_domains": [],
+    "alias_maps": [],
+    "mailbox_domains": [],
+    "mailbox_maps": []
+  },
+  "restrictions": {
+    "relay_restrictions": [],
+    "recipient_restrictions": [],
+    "client_restrictions": []
+  }
+}

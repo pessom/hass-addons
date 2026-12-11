@@ -1,0 +1,50 @@
+{
+  "log_level": "debug",
+  "general": {
+    "hostname": "mail.example.test",
+    "domain": "example.test",
+    "origin": "example.test",
+    "mydestination": "localhost, mail.example.test"
+  },
+  "network": {
+    "inet_interfaces": "all",
+    "inet_protocols": "ipv4",
+    "mynetworks": ["127.0.0.0/8", "172.16.0.0/12"],
+    "relayhost": "[relay.example.test]:587",
+    "relay_domains": []
+  },
+  "tls": {
+    "smtp_level": "may",
+    "smtp_cert_file": "/ssl/fullchain.pem",
+    "smtp_key_file": "/ssl/privkey.pem",
+    "smtpd_level": "may",
+    "smtpd_cert_file": "/ssl/fullchain.pem",
+    "smtpd_key_file": "/ssl/privkey.pem"
+  },
+  "ports": {
+    "submission_enabled": true,
+    "smtps_enabled": true
+  },
+  "sasl": {
+    "smtp_enabled": true,
+    "smtp_username": "relay-user",
+    "smtp_password": "relay-secret",
+    "smtpd_enabled": false
+  },
+  "limits": {
+    "message_size_limit": 20480000,
+    "process_limit": 50,
+    "connection_count_limit": 20
+  },
+  "virtual": {
+    "alias_domains": ["alias.example.test"],
+    "alias_maps": ["hash:/config/postfix/virtual"],
+    "mailbox_domains": [],
+    "mailbox_maps": []
+  },
+  "restrictions": {
+    "relay_restrictions": ["permit_mynetworks", "reject_unauth_destination"],
+    "recipient_restrictions": [],
+    "client_restrictions": ["check_client_access btree:/config/postfix/client_access", "permit"]
+  }
+}

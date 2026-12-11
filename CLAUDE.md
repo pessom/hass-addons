@@ -11,7 +11,7 @@ A Home Assistant add-on repository. Each subdirectory is a standalone add-on tha
 | Directory | Description | Supported arch |
 |---|---|---|
 | `clickhouse_hass` | ClickHouse DBMS for storing HA sensor/event history | amd64 only |
-| `postfix_hass` | Postfix SMTP server with TLS and SASL support | all arches |
+| `postfix_hass` | Postfix SMTP server with TLS and SASL support | aarch64, amd64 |
 | `rabbitmq_hass` | RabbitMQ messaging broker | amd64 only |
 | `rtlsdr_hass` | RTL-SDR dongle exposed via rtl_tcp | amd64 only |
 
@@ -93,7 +93,8 @@ docker build \
 
 ## Key conventions
 
-- **`startup: services`** and **`boot: auto`** — required for all addons for automatic start with HA
+- **`startup: services`** — required for all addons; do not set `boot: auto` (it is the default and the HA add-on linter rejects it)
+- **Health checks** use the Docker `HEALTHCHECK` directive in the `Dockerfile`; the `watchdog` option in `config.yaml` is obsolete and rejected by the linter
 - **`usb: true`** — required for addons accessing USB devices (rtlsdr_hass)
 - **Port descriptions** use title case: `"HTTP port"`, `"TCP (native) port"`, not `"http port"`
 - **ClickHouse config** is regenerated from scratch on every start into `config.d/hass.xml` — never use `xmlstarlet -s` (causes duplicates on restart)

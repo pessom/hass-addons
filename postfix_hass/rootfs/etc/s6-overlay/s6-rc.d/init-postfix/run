@@ -13,6 +13,33 @@ bashio::log.info "Generating Postfix configuration..."
 # Usage: cf_line "postfix_param" "value"
 cf_line() { echo "${1} = ${2}"; }
 
+# ── Helper: migrate lookup tables away from Berkeley DB ──────────────────────
+# Postfix in Alpine 3.24+ is built without Berkeley DB, so hash: and btree:
+# tables are no longer available. Rewrite them to lmdb: (the default database
+# type) and (re)build the indexed file for every file-based lmdb: table whose
+# source file exists.
+# Usage: migrate_maps "check_client_access hash:/config/postfix/access, ..."
+migrate_maps() {
+    local value="${1}"
+    local migrated
+    local item
+    local -a items
+
+    migrated=$(sed -E 's/(^|[[:space:],])(hash|btree):/\1lmdb:/g' <<< "${value}")
+    if [[ "${migrated}" != "${value}" ]]; then
+        bashio::log.warning "Berkeley DB tables (hash:, btree:) are not supported by this Postfix build, using lmdb: instead: ${migrated}" >&2
+    fi
+
+    read -ra items <<< "${migrated//,/ }"
+    for item in "${items[@]}"; do
+        if [[ "${item}" == lmdb:/* ]] && [[ -f "${item#lmdb:}" ]]; then
+            postmap "${item}" >&2
+        fi
+    done
+
+    echo "${migrated}"
+}
+
 # ── Data directory ───────────────────────────────────────────────────────────
 if ! bashio::fs.directory_exists '/data/postfix'; then
     mkdir -p /data/postfix
@@ -22,7 +49,7 @@ fi
 # ── General ──────────────────────────────────────────────────────────────────
 if bashio::config.has_value 'general.hostname'; then
     MYHOSTNAME=$(cf_line "myhostname" "$(bashio::config 'general.hostname')")
-    echo "$(bashio::config 'general.hostname')" > /etc/mailname
+    bashio::config 'general.hostname' > /etc/mailname
 else
     MYHOSTNAME=""
 fi
@@ -121,8 +148,9 @@ if bashio::var.true "$(bashio::config 'sasl.smtp_enabled')"; then
         fi
         echo "${SASL_HOST} ${SASL_USER}:${SASL_PASS}" > "${SASL_PASSWD_FILE}"
         chmod 600 "${SASL_PASSWD_FILE}"
-        postmap "${SASL_PASSWD_FILE}"
-        SMTP_SASL_PASSWORD_MAPS="smtp_sasl_password_maps = hash:${SASL_PASSWD_FILE}"
+        rm -f "${SASL_PASSWD_FILE}.db"
+        postmap "lmdb:${SASL_PASSWD_FILE}"
+        SMTP_SASL_PASSWORD_MAPS="smtp_sasl_password_maps = lmdb:${SASL_PASSWD_FILE}"
     else
         SMTP_SASL_PASSWORD_MAPS=""
     fi
@@ -151,19 +179,19 @@ fi
 
 # ── Restrictions ─────────────────────────────────────────────────────────────
 if bashio::config.has_value 'restrictions.relay_restrictions'; then
-    SMTPD_RELAY_RESTRICTIONS=$(cf_line "smtpd_relay_restrictions" "$(bashio::config 'restrictions.relay_restrictions | join(", ")')")
+    SMTPD_RELAY_RESTRICTIONS=$(cf_line "smtpd_relay_restrictions" "$(migrate_maps "$(bashio::config 'restrictions.relay_restrictions | join(", ")')")")
 else
     SMTPD_RELAY_RESTRICTIONS=""
 fi
 
 if bashio::config.has_value 'restrictions.recipient_restrictions'; then
-    SMTPD_RECIPIENT_RESTRICTIONS=$(cf_line "smtpd_recipient_restrictions" "$(bashio::config 'restrictions.recipient_restrictions | join(", ")')")
+    SMTPD_RECIPIENT_RESTRICTIONS=$(cf_line "smtpd_recipient_restrictions" "$(migrate_maps "$(bashio::config 'restrictions.recipient_restrictions | join(", ")')")")
 else
     SMTPD_RECIPIENT_RESTRICTIONS=""
 fi
 
 if bashio::config.has_value 'restrictions.client_restrictions'; then
-    SMTPD_CLIENT_RESTRICTIONS=$(cf_line "smtpd_client_restrictions" "$(bashio::config 'restrictions.client_restrictions | join(", ")')")
+    SMTPD_CLIENT_RESTRICTIONS=$(cf_line "smtpd_client_restrictions" "$(migrate_maps "$(bashio::config 'restrictions.client_restrictions | join(", ")')")")
 else
     SMTPD_CLIENT_RESTRICTIONS=""
 fi
@@ -176,7 +204,7 @@ else
 fi
 
 if bashio::config.has_value 'virtual.alias_maps'; then
-    VIRTUAL_ALIAS_MAPS=$(cf_line "virtual_alias_maps" "$(bashio::config 'virtual.alias_maps | join(", ")')")
+    VIRTUAL_ALIAS_MAPS=$(cf_line "virtual_alias_maps" "$(migrate_maps "$(bashio::config 'virtual.alias_maps | join(", ")')")")
 else
     VIRTUAL_ALIAS_MAPS=""
 fi
@@ -188,7 +216,7 @@ else
 fi
 
 if bashio::config.has_value 'virtual.mailbox_maps'; then
-    VIRTUAL_MAILBOX_MAPS=$(cf_line "virtual_mailbox_maps" "$(bashio::config 'virtual.mailbox_maps | join(", ")')")
+    VIRTUAL_MAILBOX_MAPS=$(cf_line "virtual_mailbox_maps" "$(migrate_maps "$(bashio::config 'virtual.mailbox_maps | join(", ")')")")
 else
     VIRTUAL_MAILBOX_MAPS=""
 fi

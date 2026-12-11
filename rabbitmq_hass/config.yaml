@@ -1,5 +1,5 @@
 ---
-version: 4.2.7-ha1
+version: 4.2.7-ha2
 slug: rabbitmq_hass
 name: RabbitMQ
 description: >-
@@ -9,7 +9,7 @@ arch:
   - amd64
 init: false
 startup: services
-boot: auto
+backup: cold
 map:
   - ssl
 options:
@@ -126,5 +126,5 @@ ports_description:
   15674/tcp: "Web STOMP plugin without TLS"
   15675/tcp: "Web MQTT plugin without TLS"
   15692/tcp: "Prometheus metrics without TLS"
-  25672/tcp: "epmd - a peer discovery service used by RabbitMQ nodes and CLI tools"
+  25672/tcp: "Erlang distribution (inter-node and CLI tools communication)"
   61613/tcp: "STOMP plugin without TLS"

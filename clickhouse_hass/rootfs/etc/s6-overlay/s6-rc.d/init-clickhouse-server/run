@@ -8,17 +8,32 @@ set -e
 
 bashio::log.info "Running init script..."
 
-if [ ! -d "/data/config/clickhouse-server" ]; then
-    bashio::log.info "Create dir for configurations clickhouse-server..."
-    mkdir -p /data/config/
-    cp -r /opt/etc/clickhouse-server /data/config
-fi
+# ── Configuration directories ────────────────────────────────────────────────
+# The base config.xml/users.xml must match the bundled ClickHouse version, so
+# they are refreshed from the image on every start. Customisations belong in
+# config.d/ and users.d/, which are kept. A base file that differs from the
+# image (e.g. one copied by an older add-on version) is saved once as
+# <file>.legacy before it is replaced, so nothing is lost.
+refresh_base_config() {
+    local source_dir="${1}"
+    local target_dir="${2}"
+    local file="${3}"
 
-if [ ! -d "/data/config/clickhouse-client" ]; then
-    bashio::log.info "Create dir for configurations clickhouse-client..."
-    mkdir -p /data/config/clickhouse-client
-    cp -r /opt/etc/clickhouse-client /data/config/
-fi
+    [[ -f "${source_dir}/${file}" ]] || return 0
+    if [[ -f "${target_dir}/${file}" ]] \
+        && ! cmp -s "${source_dir}/${file}" "${target_dir}/${file}" \
+        && [[ ! -f "${target_dir}/${file}.legacy" ]]; then
+        cp -p "${target_dir}/${file}" "${target_dir}/${file}.legacy"
+        bashio::log.warning "${target_dir}/${file} is now taken from the add-on image on every start. The previous file was saved as ${file}.legacy; move custom settings to config.d/ or users.d/."
+    fi
+    cp "${source_dir}/${file}" "${target_dir}/${file}"
+}
+
+mkdir -p /data/config/clickhouse-server/config.d /data/config/clickhouse-server/users.d \
+    /data/config/clickhouse-client
+refresh_base_config /opt/etc/clickhouse-server /data/config/clickhouse-server config.xml
+refresh_base_config /opt/etc/clickhouse-server /data/config/clickhouse-server users.xml
+refresh_base_config /opt/etc/clickhouse-client /data/config/clickhouse-client config.xml
 
 if [ ! -d "/data/clickhouse/data" ]; then
     bashio::log.info "Create dir for data clickhouse-server..."
@@ -107,6 +122,8 @@ cat > /data/config/clickhouse-server/config.d/hass.xml << EOF
     <logger>
         <level>${LOG_LEVEL}</level>
         <console>1</console>
+        <log remove="1"/>
+        <errorlog remove="1"/>
         ${LOG_QUERIES}
     </logger>
     <path>/data/clickhouse/data</path>
@@ -154,7 +171,10 @@ else
     rm -f /data/config/clickhouse-server/config.d/hass-users.xml
 fi
 
-chown clickhouse:clickhouse /data/clickhouse/data/
+# Logs go to the console (add-on log); keep the default log dir writable in
+# case a custom config.d file enables file logging again
+mkdir -p /var/log/clickhouse-server
+chown clickhouse:clickhouse /var/log/clickhouse-server /data/clickhouse/data/
 chmod ugo+Xrw -R /data/clickhouse/data/ /data/config/clickhouse-server/ /data/config/clickhouse-client/
 
 bashio::log.info "Init script done!"

@@ -1,0 +1,102 @@
+---
+configuration:
+  log_level:
+    name: Log level
+    description: Verbosity of the RabbitMQ and add-on log.
+  plugins:
+    name: Plugins
+    description: RabbitMQ plugins to enable. Enable rabbitmq_management for the web UI on port 15672 and rabbitmq_mqtt for MQTT on port 1883.
+    fields:
+      rabbitmq_amqp1_0:
+        name: rabbitmq_amqp1_0
+      rabbitmq_auth_backend_cache:
+        name: rabbitmq_auth_backend_cache
+      rabbitmq_auth_backend_http:
+        name: rabbitmq_auth_backend_http
+      rabbitmq_auth_backend_ldap:
+        name: rabbitmq_auth_backend_ldap
+      rabbitmq_auth_backend_oauth2:
+        name: rabbitmq_auth_backend_oauth2
+      rabbitmq_auth_mechanism_ssl:
+        name: rabbitmq_auth_mechanism_ssl
+      rabbitmq_consistent_hash_exchange:
+        name: rabbitmq_consistent_hash_exchange
+      rabbitmq_event_exchange:
+        name: rabbitmq_event_exchange
+      rabbitmq_federation:
+        name: rabbitmq_federation
+      rabbitmq_federation_management:
+        name: rabbitmq_federation_management
+      rabbitmq_jms_topic_exchange:
+        name: rabbitmq_jms_topic_exchange
+      rabbitmq_management:
+        name: rabbitmq_management
+      rabbitmq_management_agent:
+        name: rabbitmq_management_agent
+      rabbitmq_mqtt:
+        name: rabbitmq_mqtt
+      rabbitmq_peer_discovery_aws:
+        name: rabbitmq_peer_discovery_aws
+      rabbitmq_peer_discovery_common:
+        name: rabbitmq_peer_discovery_common
+      rabbitmq_peer_discovery_consul:
+        name: rabbitmq_peer_discovery_consul
+      rabbitmq_peer_discovery_etcd:
+        name: rabbitmq_peer_discovery_etcd
+      rabbitmq_peer_discovery_k8s:
+        name: rabbitmq_peer_discovery_k8s
+      rabbitmq_prometheus:
+        name: rabbitmq_prometheus
+      rabbitmq_random_exchange:
+        name: rabbitmq_random_exchange
+      rabbitmq_recent_history_exchange:
+        name: rabbitmq_recent_history_exchange
+      rabbitmq_sharding:
+        name: rabbitmq_sharding
+      rabbitmq_shovel:
+        name: rabbitmq_shovel
+      rabbitmq_shovel_management:
+        name: rabbitmq_shovel_management
+      rabbitmq_stomp:
+        name: rabbitmq_stomp
+      rabbitmq_stream:
+        name: rabbitmq_stream
+      rabbitmq_stream_management:
+        name: rabbitmq_stream_management
+      rabbitmq_top:
+        name: rabbitmq_top
+      rabbitmq_tracing:
+        name: rabbitmq_tracing
+      rabbitmq_trust_store:
+        name: rabbitmq_trust_store
+      rabbitmq_web_dispatch:
+        name: rabbitmq_web_dispatch
+      rabbitmq_web_mqtt:
+        name: rabbitmq_web_mqtt
+      rabbitmq_web_mqtt_examples:
+        name: rabbitmq_web_mqtt_examples
+      rabbitmq_web_stomp:
+        name: rabbitmq_web_stomp
+      rabbitmq_web_stomp_examples:
+        name: rabbitmq_web_stomp_examples
+  users:
+    name: Users
+    description: Users created or updated on every start. Change the default passwords before exposing the broker to your network. Users removed from this list are not deleted from RabbitMQ.
+    fields:
+      username:
+        name: Username
+      password:
+        name: Password
+      tags:
+        name: Tag
+        description: 'Permissions tag: administrator, management, policymaker, monitoring or none.'
+network:
+  1883/tcp: MQTT plugin without TLS
+  5552/tcp: Stream plugin without TLS
+  5672/tcp: RabbitMQ without TLS
+  15672/tcp: Management plugin without TLS
+  15674/tcp: Web STOMP plugin without TLS
+  15675/tcp: Web MQTT plugin without TLS
+  15692/tcp: Prometheus metrics without TLS
+  25672/tcp: Erlang distribution (inter-node and CLI tools communication)
+  61613/tcp: STOMP plugin without TLS

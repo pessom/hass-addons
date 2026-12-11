@@ -17,13 +17,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  s6:
-    name: s6 startup (${{ matrix.addon }})
+  lint:
+    name: Lint (${{ matrix.addon }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        addon:
+        addon: &addons
           - clickhouse_hass
           - postfix_hass
           - rabbitmq_hass
@@ -32,5 +32,67 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@v7
 
-      - name: Build image and check s6 startup
-        run: tests/s6_startup.sh "${{ matrix.addon }}"
+      - name: Home Assistant add-on linter
+        uses: frenck/action-addon-linter@v2
+        with:
+          path: "./${{ matrix.addon }}"
+
+      - name: ShellCheck
+        env:
+          ADDON: ${{ matrix.addon }}
+        run: |
+          shellcheck --shell=bash \
+            "${ADDON}"/rootfs/etc/s6-overlay/s6-rc.d/*/run \
+            "${ADDON}"/rootfs/etc/s6-overlay/s6-rc.d/*/finish
+          find "${ADDON}/rootfs/usr" -type f -perm -u+x -print0 2> /dev/null \
+            | xargs -0 -r shellcheck
+          shellcheck -x tests/addon_upgrade.sh
+          if [[ -d "tests/${ADDON}" ]]; then
+            find "tests/${ADDON}" -name '*.sh' -print0 | xargs -0 -r shellcheck -x
+          fi
+
+      - name: Check s6 service files
+        env:
+          ADDON: ${{ matrix.addon }}
+        run: |
+          status=0
+          for file in "${ADDON}"/rootfs/etc/s6-overlay/s6-rc.d/*/{type,up}; do
+            [[ -f "${file}" ]] || continue
+            if [[ -n "$(tail -c1 "${file}")" ]]; then
+              echo "::error file=${file}::missing trailing newline"
+              status=1
+            fi
+          done
+          for file in "${ADDON}"/rootfs/etc/s6-overlay/s6-rc.d/*/{run,finish}; do
+            if [[ ! -x "${file}" ]]; then
+              echo "::error file=${file}::not executable"
+              status=1
+            fi
+          done
+          if [[ -d "${ADDON}/rootfs/etc/s6-overlay/s6-rc.d/user" ]]; then
+            echo "::error::${ADDON}: define the user bundle in /etc/s6-overlay/user-bundles.d"
+            status=1
+          fi
+          exit "${status}"
+
+  upgrade:
+    name: Upgrade test (${{ matrix.addon }})
+    needs: lint
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        addon: *addons
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Upgrade from the previous version and verify data
+        env:
+          PREVIOUS_REF: >-
+            ${{ github.event_name == 'pull_request'
+              && github.event.pull_request.base.sha
+              || github.event.before || 'origin/main' }}
+        run: tests/addon_upgrade.sh "${{ matrix.addon }}"

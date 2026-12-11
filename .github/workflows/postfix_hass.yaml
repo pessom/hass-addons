@@ -1,0 +1,84 @@
+---
+name: postfix_hass
+
+# yamllint disable-line rule:truthy
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "postfix_hass/**"
+      - "tests/postfix_hass/**"
+      - ".github/workflows/postfix_hass.yaml"
+  pull_request:
+    paths:
+      - "postfix_hass/**"
+      - "tests/postfix_hass/**"
+      - ".github/workflows/postfix_hass.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Home Assistant add-on linter
+        uses: frenck/action-addon-linter@v2
+        with:
+          path: "./postfix_hass"
+
+      - name: ShellCheck
+        run: |
+          shellcheck --shell=bash \
+            postfix_hass/rootfs/etc/s6-overlay/s6-rc.d/*/run \
+            postfix_hass/rootfs/etc/s6-overlay/s6-rc.d/*/finish
+          shellcheck tests/postfix_hass/run.sh
+
+      - name: Check s6 service files
+        run: |
+          status=0
+          for file in postfix_hass/rootfs/etc/s6-overlay/s6-rc.d/*/{type,up}; do
+            [[ -f "${file}" ]] || continue
+            if [[ -n "$(tail -c1 "${file}")" ]]; then
+              echo "::error file=${file}::missing trailing newline"
+              status=1
+            fi
+          done
+          for file in postfix_hass/rootfs/etc/s6-overlay/s6-rc.d/*/{run,finish}; do
+            if [[ ! -x "${file}" ]]; then
+              echo "::error file=${file}::not executable"
+              status=1
+            fi
+          done
+          exit "${status}"
+
+  test:
+    name: Build & smoke test (${{ matrix.arch }})
+    needs: lint
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Build image and run smoke tests
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: tests/postfix_hass/run.sh

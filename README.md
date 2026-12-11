@@ -10,6 +10,8 @@ https://github.com/pessom/hass-addons
 
 Navigate to **Settings → Add-ons → Add-on Store → ⋮ → Repositories**, paste the URL and click Add.
 
+Every add-on has full documentation in its **Documentation** tab and option descriptions in the configuration UI. All add-on data is kept in the add-on data folder: it survives restarts and updates and is included in Home Assistant backups.
+
 ---
 
 ## Addons

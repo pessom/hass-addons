@@ -85,6 +85,8 @@ For user-editable config files (e.g. postfix aliases):
 
 ## Building / testing
 
+CI (`.github/workflows/addons.yaml`) runs for every add-on: the HA add-on linter, ShellCheck, s6 file checks and `tests/addon_upgrade.sh`, which builds the previous version from `main`, writes test data, upgrades to the current version on the same `/data` and verifies the data (add-on specific steps in `tests/<addon>/hooks.sh`). Run it locally with `tests/addon_upgrade.sh <addon>` (requires Docker).
+
 There is no local build toolchain. Add-ons are built by Home Assistant CI when pushed to GitHub. To test locally:
 
 ```bash
@@ -97,6 +99,9 @@ docker build \
 ## Key conventions
 
 - **`startup: services`** — required for all addons; do not set `boot: auto` (it is the default and the HA add-on linter rejects it)
+- **`backup: cold`** — required for add-ons that keep a database in `/data` (clickhouse, rabbitmq), so backups are consistent
+- **Ownership of persistent files** must be set by user name (`chown postfix:postfix`), never by numeric id — Alpine assigns system uids dynamically
+- **Add-on files**: every add-on has `DOCS.md` and `translations/en.yaml` (keys must match the `schema`)
 - **Health checks** use the Docker `HEALTHCHECK` directive in the `Dockerfile`; the `watchdog` option in `config.yaml` is obsolete and rejected by the linter
 - **`usb: true`** — required for addons accessing USB devices (rtlsdr_hass)
 - **Port descriptions** use title case: `"HTTP port"`, `"TCP (native) port"`, not `"http port"`

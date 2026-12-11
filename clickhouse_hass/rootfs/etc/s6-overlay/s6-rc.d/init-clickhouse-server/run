@@ -122,6 +122,8 @@ cat > /data/config/clickhouse-server/config.d/hass.xml << EOF
     <logger>
         <level>${LOG_LEVEL}</level>
         <console>1</console>
+        <log remove="1"/>
+        <errorlog remove="1"/>
         ${LOG_QUERIES}
     </logger>
     <path>/data/clickhouse/data</path>
@@ -169,7 +171,10 @@ else
     rm -f /data/config/clickhouse-server/config.d/hass-users.xml
 fi
 
-chown clickhouse:clickhouse /data/clickhouse/data/
+# Logs go to the console (add-on log); keep the default log dir writable in
+# case a custom config.d file enables file logging again
+mkdir -p /var/log/clickhouse-server
+chown clickhouse:clickhouse /var/log/clickhouse-server /data/clickhouse/data/
 chmod ugo+Xrw -R /data/clickhouse/data/ /data/config/clickhouse-server/ /data/config/clickhouse-client/
 
 bashio::log.info "Init script done!"

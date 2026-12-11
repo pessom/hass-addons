@@ -2,6 +2,7 @@
 
 ## 25.1.2.3-ha8
 
+- Fix: the server failed to start with `Permission denied ["/var/log/clickhouse-server"]`; logs now go to the add-on log only
 - Backups are now taken with the add-on stopped (`backup: cold`), so database files in a backup are always consistent
 - Fix: `config.xml`, `users.xml` and the client config were copied to `/data` only on the first start and never updated with ClickHouse; they are now refreshed from the image on every start. A previously changed file is kept once as `*.legacy`; custom settings belong in `config.d/` and `users.d/`, which are preserved
 - Remove redundant `boot: auto` (it is the default)

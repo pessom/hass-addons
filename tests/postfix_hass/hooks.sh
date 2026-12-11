@@ -27,6 +27,9 @@ verify_data() {
         || return 1
     # Release the message: the new image must be able to read the queue file
     docker exec "${1}" postsuper -H ALL > /dev/null 2>&1
+    # Released mail goes to the deferred queue: flush it instead of waiting
+    # for the next queue run
+    docker exec "${1}" postqueue -f > /dev/null 2>&1
     for _ in $(seq 90); do
         if docker logs "${1}" 2>&1 | grep -E 'to=<upgrade@\[192\.0\.2\.1\]>.*status=deferred' > /dev/null; then
             return 0

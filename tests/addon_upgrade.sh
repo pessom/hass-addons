@@ -176,6 +176,20 @@ jq -s '.[0] * .[1]' "${WORK_DIR}/options-new.json" "${WORK_DIR}/options-old.json
 # ── Phase 1: previous version writes data ─────────────────────────────────────
 log "Phase 1: ${ADDON} ${PREVIOUS_VERSION}"
 start "${OLD_IMAGE}" "${WORK_DIR}/options-old.json"
+if ! wait_ready && [[ "${PREVIOUS_VERSION}" != "current" ]]; then
+    # A broken previous release cannot be fixed by this change: report it and
+    # still verify that data written by the current version survives a restart
+    printf '  WARN  previous version %s does not start, testing a restart of the current version\n' \
+        "${PREVIOUS_VERSION}"
+    echo "::warning::${ADDON} ${PREVIOUS_VERSION} (${PREVIOUS_REF}) does not start"
+    docker logs "${CONTAINER}" 2>&1 | tail -n 20
+    stop_container
+    PREVIOUS_VERSION="current"
+    cp "${WORK_DIR}/options-new.json" "${WORK_DIR}/options-upgraded.json"
+    docker run --rm --entrypoint /bin/sh -v "${WORK_DIR}/data:/work" "${NEW_IMAGE}" \
+        -c 'rm -rf /work/*' > /dev/null
+    start "${NEW_IMAGE}" "${WORK_DIR}/options-new.json"
+fi
 if wait_ready; then
     pass "previous version is ready"
     if write_data "${CONTAINER}"; then

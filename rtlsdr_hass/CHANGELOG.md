@@ -2,6 +2,7 @@
 
 ## 2.0.2-ha4
 
+- Fix: s6 `up` file of `init-rtl-tcp` was missing the trailing newline required by s6-rc
 - Remove redundant `boot: auto` (it is the default)
 - Add add-on documentation (`DOCS.md`) and option descriptions for the configuration UI
 

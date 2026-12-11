@@ -1,5 +1,9 @@
 <!-- https://developers.home-assistant.io/docs/add-ons/presentation#keeping-a-changelog -->
 
+## 3.11.8-ha2
+
+- Move the s6-overlay `user` bundle to `/etc/s6-overlay/user-bundles.d` — removes the "defining user bundles in /etc/s6-overlay/s6-rc.d is deprecated" warning on startup
+
 ## 3.11.8-ha1
 
 - Update base image to `3.24` (Alpine 3.24)

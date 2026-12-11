@@ -39,6 +39,8 @@ Each add-on follows the same layout:
         s6-rc.d/
           init-<svc>/   # oneshot: runs once on startup, sets up config/dirs
           <svc>/        # longrun: runs the daemon itself
+        user-bundles.d/
+          user/contents.d/  # empty files named after services started at boot
 ```
 
 ### s6-overlay service pattern
@@ -55,6 +57,7 @@ Scripts use `#!/command/with-contenv bashio` and the `bashio::` helper library f
 - `run` and `finish` scripts must be executable (`chmod +x`)
 - Always use `exec` before the daemon command in longrun `run` scripts
 - `init: false` must be set in `config.yaml` for s6-overlay v3
+- Services are added to the `user` bundle in `/etc/s6-overlay/user-bundles.d/user/contents.d/` — defining the bundle in `s6-rc.d/user` is deprecated
 
 ### Optional config parameters
 

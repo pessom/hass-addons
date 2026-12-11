@@ -9,11 +9,13 @@ on:
     paths:
       - "postfix_hass/**"
       - "tests/postfix_hass/**"
+      - "tests/mock_supervisor.py"
       - ".github/workflows/postfix_hass.yaml"
   pull_request:
     paths:
       - "postfix_hass/**"
       - "tests/postfix_hass/**"
+      - "tests/mock_supervisor.py"
       - ".github/workflows/postfix_hass.yaml"
   workflow_dispatch:
 

@@ -4,7 +4,7 @@
 #
 # Builds the add-on image and starts it the way the Supervisor does (s6-overlay
 # /init, /data, /ssl, /share and /config mounted, options served by a mocked
-# Supervisor API, see mock_supervisor.py) for every scenario in
+# Supervisor API, see tests/mock_supervisor.py) for every scenario in
 # tests/postfix_hass/scenarios/, then checks that:
 #   - the generated configuration passes `postfix check`;
 #   - no Berkeley DB (hash:/btree:) table is referenced;
@@ -202,7 +202,7 @@ run_scenario() {
     NETWORK="postfix_hass_test_${scenario}_$$"
     docker network create "${NETWORK}" > /dev/null
     MOCK=$(docker run -d --network "${NETWORK}" --network-alias supervisor \
-        -v "${TEST_DIR}/mock_supervisor.py:/mock_supervisor.py:ro" \
+        -v "${ROOT_DIR}/tests/mock_supervisor.py:/mock_supervisor.py:ro" \
         -v "${options}:/options.json:ro" \
         "${MOCK_IMAGE}" python3 /mock_supervisor.py /options.json)
     for _ in $(seq 30); do

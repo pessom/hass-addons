@@ -1,5 +1,10 @@
 <!-- https://developers.home-assistant.io/docs/add-ons/presentation#keeping-a-changelog -->
 
+## 4.2.7-ha1
+
+- Update RabbitMQ 4.2.6 → 4.2.7 — `4.2.6-r0` was removed from the Alpine 3.23 repository, so the image could not be built anymore
+- Move the s6-overlay `user` bundle to `/etc/s6-overlay/user-bundles.d` — removes the "defining user bundles in /etc/s6-overlay/s6-rc.d is deprecated" warning on startup
+
 ## 4.2.6-ha1
 
 - Update base image to amd64-base:3.23 (Alpine 3.23)

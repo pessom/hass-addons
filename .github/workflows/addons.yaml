@@ -1,0 +1,36 @@
+---
+name: Add-ons
+
+# yamllint disable-line rule:truthy
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  s6:
+    name: s6 startup (${{ matrix.addon }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        addon:
+          - clickhouse_hass
+          - postfix_hass
+          - rabbitmq_hass
+          - rtlsdr_hass
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Build image and check s6 startup
+        run: tests/s6_startup.sh "${{ matrix.addon }}"

@@ -1,5 +1,9 @@
 <!-- https://developers.home-assistant.io/docs/add-ons/presentation#keeping-a-changelog -->
 
+## 2.0.2-ha3
+
+- Move the s6-overlay `user` bundle to `/etc/s6-overlay/user-bundles.d` — removes the "defining user bundles in /etc/s6-overlay/s6-rc.d is deprecated" warning on startup
+
 ## 2.0.2-ha2
 
 - Fix: devices field updated to new list-of-paths format (removes deprecated src:dst:mode format)

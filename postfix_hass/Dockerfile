@@ -9,3 +9,6 @@ RUN apk add --no-cache \
     cyrus-sasl=2.1.28-r9 \
     cyrus-sasl-login=2.1.28-r9 \
     cyrus-sasl-crammd5=2.1.28-r9
+
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+    CMD ["/usr/local/bin/postfix-healthcheck"]

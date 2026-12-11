@@ -148,9 +148,9 @@ add-on to apply the changes.
 
 ## Watchdog
 
-Home Assistant checks that port 25 accepts connections and restarts the add-on
-automatically if Postfix stops responding (enable **Watchdog** on the add-on
-page).
+The add-on has a health check that expects the SMTP greeting on port 25. If
+Postfix stops answering, the add-on becomes unhealthy and Home Assistant
+restarts it automatically when **Watchdog** is enabled on the add-on page.
 
 ## Support
 

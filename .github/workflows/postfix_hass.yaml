@@ -42,6 +42,7 @@ jobs:
           shellcheck --shell=bash \
             postfix_hass/rootfs/etc/s6-overlay/s6-rc.d/*/run \
             postfix_hass/rootfs/etc/s6-overlay/s6-rc.d/*/finish
+          shellcheck postfix_hass/rootfs/usr/local/bin/postfix-healthcheck
           shellcheck tests/postfix_hass/run.sh
 
       - name: Check s6 service files

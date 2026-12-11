@@ -9,8 +9,6 @@ arch:
   - amd64
 init: false
 startup: services
-boot: auto
-watchdog: tcp://[HOST]:[PORT:25]
 map:
   - ssl
   - share

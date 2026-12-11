@@ -8,6 +8,7 @@
 #   - the generated configuration passes `postfix check`;
 #   - no Berkeley DB (hash:/btree:) table is referenced;
 #   - SMTP answers on port 25 and accepts a message into the queue;
+#   - the Docker health check reports the container as healthy;
 #   - scenario specific features work (TLS, submission, SMTPS, SASL, lmdb maps).
 #
 # Usage: tests/postfix_hass/run.sh [scenario...]
@@ -96,6 +97,20 @@ wait_for_log() {
         if docker logs "${CONTAINER}" 2>&1 | grep -E -- "${1}" > /dev/null; then
             return 0
         fi
+        sleep 1
+    done
+    return 1
+}
+
+# wait_for_healthy [timeout seconds]
+wait_for_healthy() {
+    local status
+    for _ in $(seq "${1:-90}"); do
+        status=$(docker inspect -f '{{.State.Health.Status}}' "${CONTAINER}")
+        case "${status}" in
+            healthy) return 0 ;;
+            unhealthy) return 1 ;;
+        esac
         sleep 1
     done
     return 1
@@ -197,9 +212,12 @@ run_scenario() {
         check "no Berkeley DB tables in main.cf" \
             sh -c "! docker exec '${CONTAINER}' postconf -n | grep -Eq '(hash|btree):'"
         check "postfix is running" docker exec "${CONTAINER}" postfix status
+        check "health check script succeeds" \
+            docker exec "${CONTAINER}" /usr/local/bin/postfix-healthcheck
         if declare -F "verify_${scenario}" > /dev/null; then
             "verify_${scenario}"
         fi
+        check "container becomes healthy" wait_for_healthy 90
         if docker logs "${CONTAINER}" 2>&1 | grep -E 'postfix.*(fatal|panic):' > /dev/null; then
             fail "no fatal errors in the log"
         else

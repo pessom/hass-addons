@@ -1,0 +1,20 @@
+#!/bin/bash
+# ==============================================================================
+# Docker HEALTHCHECK: healthy when the Postfix SMTP server answers with a
+# 220 greeting on port 25.
+# ==============================================================================
+set -euo pipefail
+
+# Connect to loopback unless Postfix listens on explicit addresses only
+interfaces=$(postconf -h inet_interfaces 2> /dev/null || echo all)
+read -ra addresses <<< "${interfaces//,/ }"
+host="127.0.0.1"
+case " ${addresses[*]} " in
+    *" all "* | *" loopback-only "* | *" localhost "* | *" 127.0.0.1 "*) ;;
+    *) host="${addresses[0]}" ;;
+esac
+
+exec 3<> "/dev/tcp/${host}/25"
+read -r -t 5 greeting <&3
+printf 'QUIT\r\n' >&3
+[[ "${greeting}" == 220* ]]

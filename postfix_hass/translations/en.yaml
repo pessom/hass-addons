@@ -1,0 +1,140 @@
+---
+configuration:
+  log_level:
+    name: Log level
+    description: Verbosity of the add-on log output.
+  general:
+    name: General
+    description: Server identity.
+    fields:
+      hostname:
+        name: Hostname
+        description: Fully qualified host name of the mail server (myhostname), e.g. mail.example.com.
+      domain:
+        name: Domain
+        description: Local internet domain name (mydomain), e.g. example.com.
+      origin:
+        name: Origin
+        description: Domain appended to locally posted mail (myorigin).
+      mydestination:
+        name: Destination domains
+        description: Domains delivered locally (mydestination). Defaults to localhost.
+  network:
+    name: Network
+    description: Listening interfaces, trusted networks and relaying.
+    fields:
+      inet_interfaces:
+        name: Listening interfaces
+        description: Network interfaces to listen on (inet_interfaces), e.g. all.
+      inet_protocols:
+        name: IP protocols
+        description: IP protocols to use (inet_protocols).
+      mynetworks:
+        name: Trusted networks
+        description: Networks allowed to relay mail without authentication (mynetworks), e.g. 127.0.0.0/8 or 192.168.1.0/24.
+      relayhost:
+        name: Relay host
+        description: Upstream SMTP server for outgoing mail (relayhost), e.g. [smtp.gmail.com]:587.
+      relay_domains:
+        name: Relay domains
+        description: Domains this server relays mail for (relay_domains).
+  ports:
+    name: Additional ports
+    description: Optional SMTP listeners.
+    fields:
+      submission_enabled:
+        name: Submission (587)
+        description: Enable the submission service with STARTTLS and SASL authentication.
+      smtps_enabled:
+        name: SMTPS (465)
+        description: Enable the SMTPS service with implicit TLS and SASL authentication.
+  sasl:
+    name: SASL authentication
+    description: Authentication against the relay host and for incoming connections.
+    fields:
+      smtp_enabled:
+        name: Relay authentication
+        description: Authenticate against the relay host with the credentials below.
+      smtp_username:
+        name: Relay username
+        description: Username for the relay host.
+      smtp_password:
+        name: Relay password
+        description: Password for the relay host.
+      smtp_security_options:
+        name: Relay security options
+        description: Value for smtp_sasl_security_options. Defaults to noanonymous.
+      smtpd_enabled:
+        name: Incoming authentication
+        description: Enable SASL authentication for incoming connections via a Dovecot auth socket (advanced, see documentation).
+  tls:
+    name: TLS
+    description: Certificates and TLS security levels.
+    fields:
+      smtp_level:
+        name: Outgoing TLS level
+        description: TLS security level for outgoing connections (smtp_tls_security_level).
+      smtp_cert_file:
+        name: Outgoing certificate
+        description: Client certificate for outgoing connections.
+      smtp_key_file:
+        name: Outgoing private key
+        description: Private key for the outgoing client certificate.
+      smtpd_level:
+        name: Incoming TLS level
+        description: TLS security level for incoming connections (smtpd_tls_security_level).
+      smtpd_cert_file:
+        name: Server certificate
+        description: Server certificate (full chain) for incoming connections.
+      smtpd_key_file:
+        name: Server private key
+        description: Private key for the server certificate.
+  limits:
+    name: Limits
+    description: Size and concurrency limits.
+    fields:
+      message_size_limit:
+        name: Message size limit
+        description: Maximal message size in bytes (message_size_limit).
+      mailbox_size_limit:
+        name: Mailbox size limit
+        description: Maximal mailbox size in bytes (mailbox_size_limit).
+      process_limit:
+        name: Process limit
+        description: Default maximal number of Postfix child processes (default_process_limit).
+      connection_count_limit:
+        name: Connection limit per client
+        description: Maximal number of simultaneous connections per client (smtpd_client_connection_count_limit).
+  virtual:
+    name: Virtual domains
+    description: "Virtual alias and mailbox domains. Use lmdb:, pcre:, regexp: or texthash: tables (hash: and btree: are not supported)."
+    fields:
+      alias_domains:
+        name: Alias domains
+        description: Virtual alias domains (virtual_alias_domains).
+      alias_maps:
+        name: Alias maps
+        description: Virtual alias tables (virtual_alias_maps), e.g. lmdb:/config/postfix/virtual.
+      mailbox_domains:
+        name: Mailbox domains
+        description: Virtual mailbox domains (virtual_mailbox_domains).
+      mailbox_maps:
+        name: Mailbox maps
+        description: Virtual mailbox tables (virtual_mailbox_maps).
+  restrictions:
+    name: Restrictions
+    description: SMTP server access restrictions.
+    fields:
+      relay_restrictions:
+        name: Relay restrictions
+        description: Entries of smtpd_relay_restrictions, e.g. permit_mynetworks, reject_unauth_destination.
+      recipient_restrictions:
+        name: Recipient restrictions
+        description: Entries of smtpd_recipient_restrictions.
+      client_restrictions:
+        name: Client restrictions
+        description: Entries of smtpd_client_restrictions.
+network:
+  25/tcp: SMTP
+  587/tcp: SMTP Submission
+  465/tcp: SMTPS

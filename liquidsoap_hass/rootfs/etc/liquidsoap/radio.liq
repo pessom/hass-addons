@@ -38,6 +38,7 @@ def request_header(req, name) =
       fun (h) -> string.case(lower=true, fst(h)) == name, req.headers
     )
   if list.is_empty(found) then "" else snd(list.hd(found)) end
+end
 
 # ── Playlists ────────────────────────────────────────────────────────────────
 # One playlist per media folder; "music" (the main folder) is always first.
@@ -298,8 +299,6 @@ end
 
 # ── HTTP API ─────────────────────────────────────────────────────────────────
 # Requests need the API token, as "Authorization: Bearer <token>" or ?token=.
-end
-
 def authorized(req) =
   request_header(req, "authorization") == "Bearer #{cfg.api.token}"
 or

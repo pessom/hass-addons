@@ -11,6 +11,7 @@ A Home Assistant add-on repository. Each subdirectory is a standalone add-on tha
 | Directory | Description | Supported arch |
 |---|---|---|
 | `clickhouse_hass` | ClickHouse DBMS for storing HA sensor/event history | amd64 only |
+| `liquidsoap_hass` | Internet radio: Liquidsoap automation + Icecast streaming | aarch64, amd64 |
 | `postfix_hass` | Postfix SMTP server with TLS and SASL support | aarch64, amd64 |
 | `rabbitmq_hass` | RabbitMQ messaging broker | amd64 only |
 | `rtlsdr_hass` | RTL-SDR dongle exposed via rtl_tcp | amd64 only |
@@ -100,6 +101,7 @@ docker build \
 
 - **`startup: services`** — required for all addons; do not set `boot: auto` (it is the default and the HA add-on linter rejects it)
 - **`backup: cold`** — required for add-ons that keep a database in `/data` (clickhouse, rabbitmq), so backups are consistent
+- **Base images** are Alpine (`<arch>-base`), except `liquidsoap_hass`: Liquidsoap is not packaged for Alpine, so it uses `<arch>-base-debian:trixie` with the official Liquidsoap `.deb` and Icecast from `trixie-backports`
 - **Ownership of persistent files** must be set by user name (`chown postfix:postfix`), never by numeric id — Alpine assigns system uids dynamically
 - **Add-on files**: every add-on has `DOCS.md` and `translations/en.yaml` (keys must match the `schema`)
 - **Health checks** use the Docker `HEALTHCHECK` directive in the `Dockerfile`; the `watchdog` option in `config.yaml` is obsolete and rejected by the linter

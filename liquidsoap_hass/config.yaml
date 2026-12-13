@@ -1,0 +1,83 @@
+---
+version: 2.4.7-ha1
+slug: liquidsoap_hass
+name: Liquidsoap
+description: >-
+  Your own internet radio station: Liquidsoap automation with playlists,
+  schedule, jingles, live DJ takeover and an HTTP API, streamed by Icecast.
+url: https://github.com/pessom/hass-addons/tree/main/liquidsoap_hass
+arch:
+  - aarch64
+  - amd64
+init: false
+startup: services
+webui: "http://[HOST]:[PORT:8000]/"
+map:
+  - media
+  - share
+  - addon_config:rw
+options:
+  log_level: info
+  station_name: Home Radio
+  station_description: Internet radio powered by Home Assistant
+  station_genre: Various
+  music_folder: radio/music
+  playlist_mode: randomize
+  crossfade: 3
+  normalize: true
+  jingles:
+    enabled: false
+    folder: radio/jingles
+    every: 4
+  live:
+    enabled: true
+  schedule: []
+  streams:
+    mp3_bitrate: 128
+    aac: false
+    aac_bitrate: 96
+    opus: false
+    opus_bitrate: 96
+  custom_script: false
+schema:
+  log_level: list(debug|info|warning|error)
+  station_name: str
+  station_description: str?
+  station_genre: str?
+  music_folder: str
+  playlist_mode: list(randomize|normal|random)
+  crossfade: float(0,15)
+  normalize: bool
+  jingles:
+    enabled: bool
+    folder: str
+    every: int(1,100)
+  live:
+    enabled: bool
+    password: password?
+  schedule:
+    - name: match(^[a-z0-9_]{1,32}$)
+      folder: str
+      mode: list(randomize|normal|random)?
+      days: match(^(mon|tue|wed|thu|fri|sat|sun)(-(mon|tue|wed|thu|fri|sat|sun))?(,(mon|tue|wed|thu|fri|sat|sun)(-(mon|tue|wed|thu|fri|sat|sun))?)*$)?
+      start: match(^([01][0-9]|2[0-3]):[0-5][0-9]$)
+      end: match(^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$)
+  streams:
+    mp3_bitrate: int(32,320)
+    aac: bool
+    aac_bitrate: int(32,320)
+    opus: bool
+    opus_bitrate: int(16,256)
+  admin_password: password?
+  source_password: password?
+  api_token: password?
+  max_listeners: int(1,10000)?
+  custom_script: bool
+ports:
+  8000/tcp: 8000
+  8005/tcp: 8005
+  8010/tcp: 8010
+ports_description:
+  8000/tcp: "Icecast (listeners and web admin)"
+  8005/tcp: "Live input for DJ software"
+  8010/tcp: "HTTP control API"

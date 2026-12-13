@@ -1,0 +1,110 @@
+# shellcheck shell=bash
+# shellcheck disable=SC2034 # variables are read by tests/addon_upgrade.sh
+# Hooks for tests/addon_upgrade.sh: the station plays generated test tones.
+# The generated credentials and the playlist chosen with the HTTP API are kept
+# in /data and must survive the upgrade; the MP3, AAC and Opus streams must
+# carry audio and the schedule must pick its playlist.
+
+READY_TIMEOUT=180
+
+# Test tones: two tracks in the main folder (/media), one in a scheduled
+# folder given as an absolute path in /share
+prepare() {
+    docker run --rm -v "${WORK_DIR}/media:/media" -v "${WORK_DIR}/share:/share" \
+        "${MOCK_IMAGE}" python3 -c '
+import math, os, struct, wave
+
+def tone(path, freq, seconds=30, rate=44100):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with wave.open(path, "wb") as out:
+        out.setnchannels(2)
+        out.setsampwidth(2)
+        out.setframerate(rate)
+        frames = bytearray()
+        for i in range(seconds * rate):
+            sample = int(8000 * math.sin(2 * math.pi * freq * i / rate))
+            frames += struct.pack("<hh", sample, sample)
+        out.writeframes(bytes(frames))
+
+tone("/media/radio/music/tone-a.wav", 440)
+tone("/media/radio/music/tone-b.wav", 660)
+tone("/share/radio/evening/tone-c.wav", 880)
+'
+}
+
+# Extra streams and a schedule slot that is always active
+adjust_options() {
+    jq '.streams.aac = true | .streams.opus = true
+        | .schedule = [{name: "evening", folder: "/share/radio/evening", start: "00:00", end: "24:00"}]'
+}
+
+api() {
+    local ctr="${1}"
+    shift
+    docker exec "${ctr}" curl -fsS --max-time 10 \
+        -H "Authorization: Bearer $(cat "${WORK_DIR}/api_token")" "$@"
+}
+
+stream_has_audio() {
+    local bytes
+    bytes=$(docker exec "${1}" sh -c \
+        "curl -s --max-time 5 http://127.0.0.1:8000/${2} | head -c 8192 | wc -c")
+    [[ "${bytes}" -ge 8192 ]] || {
+        echo "stream ${2}: only ${bytes} bytes" >&2
+        return 1
+    }
+}
+
+ready() { docker exec "${1}" /usr/local/bin/liquidsoap-healthcheck; }
+
+write_data() {
+    local ctr="${1}"
+    local file
+    docker exec "${ctr}" cat /data/secrets/api_token > "${WORK_DIR}/api_token"
+    docker exec "${ctr}" cat /data/secrets/admin_password > "${WORK_DIR}/admin_password"
+
+    stream_has_audio "${ctr}" radio.mp3 || return 1
+    stream_has_audio "${ctr}" radio.aac || return 1
+    stream_has_audio "${ctr}" radio.opus || return 1
+
+    # Requests without the token are refused
+    if docker exec "${ctr}" curl -fs -o /dev/null http://127.0.0.1:8010/api/status; then
+        echo "API answered without a token" >&2
+        return 1
+    fi
+
+    # The always active slot selects the "evening" playlist
+    api "${ctr}" http://127.0.0.1:8010/api/status \
+        | jq -e '.playlist == "evening" and (.playlists | index("music") != null)' > /dev/null \
+        || return 1
+
+    # Queue a track, skip, then force the main playlist (kept in /data)
+    api "${ctr}" -X POST "http://127.0.0.1:8010/api/queue?file=radio/music/tone-b.wav" \
+        | jq -e '.result == "queued"' > /dev/null || return 1
+    api "${ctr}" -X POST "http://127.0.0.1:8010/api/queue?file=/share/radio/evening/tone-c.wav" \
+        | jq -e '.result == "queued"' > /dev/null || return 1
+    for file in ../etc/passwd /etc/passwd /share/../etc/passwd; do
+        if api "${ctr}" -X POST "http://127.0.0.1:8010/api/queue?file=${file}" > /dev/null 2>&1; then
+            echo "API queued ${file}" >&2
+            return 1
+        fi
+    done
+    api "${ctr}" -X POST http://127.0.0.1:8010/api/skip > /dev/null || return 1
+    api "${ctr}" -X POST "http://127.0.0.1:8010/api/playlist?name=music&skip=true" \
+        | jq -e '.playlist == "music"' > /dev/null || return 1
+
+    # Icecast admin works with the generated password
+    docker exec "${ctr}" curl -fs -o /dev/null \
+        -u "admin:$(cat "${WORK_DIR}/admin_password")" http://127.0.0.1:8000/admin/stats
+}
+
+verify_data() {
+    local ctr="${1}"
+    # The stored token and admin password are still valid
+    api "${ctr}" http://127.0.0.1:8010/api/status \
+        | jq -e '.forced_playlist == "music" and .playlist == "music"' > /dev/null || return 1
+    docker exec "${ctr}" curl -fs -o /dev/null \
+        -u "admin:$(cat "${WORK_DIR}/admin_password")" http://127.0.0.1:8000/admin/stats \
+        || return 1
+    stream_has_audio "${ctr}" radio.mp3
+}

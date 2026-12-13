@@ -1,0 +1,11 @@
+#!/bin/bash
+# ==============================================================================
+# Docker HEALTHCHECK: healthy when Icecast serves the MP3 stream mount and the
+# Liquidsoap HTTP API answers.
+# ==============================================================================
+set -euo pipefail
+
+curl -fs -o /dev/null --max-time 5 http://127.0.0.1:8010/api/health
+curl -fs --max-time 5 http://127.0.0.1:8000/status-json.xsl \
+    | jq -e '[.icestats.source] | flatten | map(select(. != null and (.listenurl // "" | endswith("/radio.mp3")))) | length > 0' \
+        > /dev/null

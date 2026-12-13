@@ -1,0 +1,13 @@
+<!-- https://developers.home-assistant.io/docs/add-ons/presentation#keeping-a-changelog -->
+
+## 2.4.7-ha1
+
+- First release: Liquidsoap 2.4.7 radio automation streamed by Icecast 2.5.0
+- Playlists from folders in `/media`, `/share` or the add-on config folder, shuffle or in order, crossfade and loudness normalization
+- Schedule of playlists by time of day and day of week
+- Jingles every N tracks
+- Live DJ input that takes over the playlist while connected
+- MP3 stream, optional AAC and Opus streams
+- HTTP API for Home Assistant: now playing, skip, queue a track, switch playlist
+- Passwords and API token are generated on first start and kept in `/data`
+- Custom `radio.liq` script for advanced setups

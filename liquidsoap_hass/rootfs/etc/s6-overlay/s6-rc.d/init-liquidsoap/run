@@ -1,0 +1,295 @@
+#!/command/with-contenv bashio
+# shellcheck shell=bash
+# ==============================================================================
+# Prepare Icecast and Liquidsoap from the add-on options:
+#   /run/icecast/icecast.xml     Icecast configuration
+#   /run/liquidsoap/config.json  settings read by radio.liq
+#   /run/liquidsoap/streams.liq  Icecast streams (encoders)
+# Passwords that are not set in the options are generated once and kept in
+# /data/secrets, so they survive restarts and updates.
+# ==============================================================================
+set -e
+
+readonly RUN_DIR=/run/liquidsoap
+readonly ICECAST_DIR=/run/icecast
+readonly SECRETS_DIR=/data/secrets
+readonly STATE_DIR=/data/liquidsoap
+readonly MEDIA_DIR=/media
+readonly CUSTOM_SCRIPT=/config/radio.liq
+readonly ICECAST_PORT=8000
+readonly LIVE_PORT=8005
+readonly API_PORT=8010
+
+LOG_LEVEL=$(bashio::config 'log_level' 'info')
+bashio::log.level "${LOG_LEVEL}"
+case "${LOG_LEVEL}" in
+    debug) LIQUIDSOAP_LOG_LEVEL=5 ICECAST_LOG_LEVEL=4 ;;
+    warning) LIQUIDSOAP_LOG_LEVEL=2 ICECAST_LOG_LEVEL=2 ;;
+    error) LIQUIDSOAP_LOG_LEVEL=1 ICECAST_LOG_LEVEL=1 ;;
+    *) LIQUIDSOAP_LOG_LEVEL=3 ICECAST_LOG_LEVEL=3 ;;
+esac
+
+mkdir -p "${RUN_DIR}" "${ICECAST_DIR}" "${SECRETS_DIR}" "${STATE_DIR}"
+chmod 700 "${SECRETS_DIR}"
+chown liquidsoap:liquidsoap "${STATE_DIR}"
+
+# ── Passwords ────────────────────────────────────────────────────────────────
+GENERATED=()
+
+# secret <variable> <option> <file>: the option value, else the stored value,
+# else a new random value that is stored for the next starts
+secret() {
+    local option="${2}"
+    local file="${SECRETS_DIR}/${3}"
+    local value
+    if bashio::config.has_value "${option}"; then
+        value=$(bashio::config "${option}")
+    elif [[ -s "${file}" ]]; then
+        value=$(< "${file}")
+        GENERATED+=("${option}: ${value}")
+    else
+        value=$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')
+        printf '%s' "${value}" > "${file}"
+        chmod 600 "${file}"
+        GENERATED+=("${option}: ${value}")
+    fi
+    printf -v "${1}" '%s' "${value}"
+}
+
+secret ADMIN_PASSWORD admin_password admin_password
+secret SOURCE_PASSWORD source_password source_password
+secret LIVE_PASSWORD live.password live_password
+secret API_TOKEN api_token api_token
+
+if [[ "${#GENERATED[@]}" -gt 0 ]]; then
+    bashio::log.info "Generated credentials (set the options to use your own):"
+    for line in "${GENERATED[@]}"; do
+        bashio::log.info "  ${line}"
+    done
+fi
+
+# ── Media folders ────────────────────────────────────────────────────────────
+# media_folder <folder>: absolute path of a folder. Absolute paths must be
+# inside /media, /share or /config (the add-on config folder); relative paths
+# are inside /media. (Called in $(...): messages go to stderr.)
+media_folder() {
+    local folder="${1%/}"
+    case "${folder}" in
+        /media | /media/* | /share | /share/* | /config | /config/*) ;;
+        /*)
+            bashio::log.fatal "Folder '${1}' must be inside /media, /share or /config" >&2
+            exit 1
+            ;;
+        *) folder="${MEDIA_DIR}/${folder}" ;;
+    esac
+    if [[ "${folder}/" == *"/../"* ]]; then
+        bashio::log.fatal "Folder '${1}' must not contain '..'" >&2
+        exit 1
+    fi
+    if [[ ! -d "${folder}" ]]; then
+        bashio::log.warning "Folder ${folder} does not exist:" \
+            "create it (e.g. with the Samba or File editor add-on) and put audio files in it." >&2
+    fi
+    printf '%s' "${folder}"
+}
+
+# minutes <HH:MM>: minutes since midnight
+minutes() {
+    local hours="${1%%:*}"
+    local mins="${1##*:}"
+    echo $((10#${hours} * 60 + 10#${mins}))
+}
+
+# day_number <mon..sun>: ISO weekday (Monday 1 ... Sunday 7)
+day_number() {
+    case "${1}" in
+        mon) echo 1 ;; tue) echo 2 ;; wed) echo 3 ;; thu) echo 4 ;;
+        fri) echo 5 ;; sat) echo 6 ;; sun) echo 7 ;;
+    esac
+}
+
+# days_json <spec>: "mon-fri,sun" -> [1,2,3,4,5,0] (0 is Sunday, as in
+# Liquidsoap); an empty spec means every day
+days_json() {
+    local spec="${1}"
+    local -a days=()
+    local -a parts=()
+    local part first last day
+    IFS=',' read -ra parts <<< "${spec}"
+    for part in "${parts[@]}"; do
+        first=$(day_number "${part%-*}")
+        last=$(day_number "${part#*-}")
+        day="${first}"
+        while true; do
+            days+=("$((day % 7))")
+            [[ "${day}" -eq "${last}" ]] && break
+            day=$((day % 7 + 1))
+        done
+    done
+    jq -cn '$ARGS.positional | map(tonumber) | unique' --args "${days[@]}"
+}
+
+PLAYLIST_MODE=$(bashio::config 'playlist_mode' 'randomize')
+MUSIC_FOLDER=$(media_folder "$(bashio::config 'music_folder')")
+PLAYLISTS=("$(jq -cn --arg folder "${MUSIC_FOLDER}" --arg mode "${PLAYLIST_MODE}" \
+    '{name: "music", folder: $folder, mode: $mode}')")
+PLAYLIST_NAMES=(music)
+SLOTS=()
+
+for index in $(bashio::config 'schedule|keys[]'); do
+    name=$(bashio::config "schedule[${index}].name")
+    start=$(minutes "$(bashio::config "schedule[${index}].start")")
+    stop=$(minutes "$(bashio::config "schedule[${index}].end")")
+    if [[ "${name}" == "music" ]]; then
+        bashio::log.warning "Schedule: 'music' is the main playlist, choose another name; entry ignored"
+        continue
+    fi
+    if [[ "${start}" -eq "${stop}" ]]; then
+        bashio::log.warning "Schedule '${name}': start and end are equal; entry ignored"
+        continue
+    fi
+    if [[ " ${PLAYLIST_NAMES[*]} " != *" ${name} "* ]]; then
+        folder=$(media_folder "$(bashio::config "schedule[${index}].folder")")
+        mode=$(bashio::config "schedule[${index}].mode" "${PLAYLIST_MODE}")
+        PLAYLISTS+=("$(jq -cn --arg name "${name}" --arg folder "${folder}" --arg mode "${mode}" \
+            '{name: $name, folder: $folder, mode: $mode}')")
+        PLAYLIST_NAMES+=("${name}")
+    fi
+    slot_days=$(days_json "$(bashio::config "schedule[${index}].days" '')")
+    SLOTS+=("$(jq -cn --arg playlist "${name}" --argjson days "${slot_days}" \
+        --argjson start "${start}" --argjson stop "${stop}" \
+        '{playlist: $playlist, days: $days, start: $start, stop: $stop}')")
+done
+bashio::log.info "Playlists: ${PLAYLIST_NAMES[*]}; schedule slots: ${#SLOTS[@]}"
+
+# ── Liquidsoap settings ──────────────────────────────────────────────────────
+JINGLES_FOLDER=$(media_folder "$(bashio::config 'jingles.folder')")
+jq -n \
+    --argjson log_level "${LIQUIDSOAP_LOG_LEVEL}" \
+    --arg name "$(bashio::config 'station_name')" \
+    --arg description "$(bashio::config 'station_description' '')" \
+    --arg genre "$(bashio::config 'station_genre' '')" \
+    --argjson icecast_port "${ICECAST_PORT}" \
+    --arg source_password "${SOURCE_PASSWORD}" \
+    --argjson playlists "$(printf '%s\n' "${PLAYLISTS[@]}" | jq -cs .)" \
+    --argjson slots "$(printf '%s\n' "${SLOTS[@]}" | jq -cs .)" \
+    --argjson crossfade "$(bashio::config 'crossfade' 0)" \
+    --argjson normalize "$(bashio::config 'normalize' true)" \
+    --argjson jingles_enabled "$(bashio::config 'jingles.enabled' false)" \
+    --arg jingles_folder "${JINGLES_FOLDER}" \
+    --argjson jingles_every "$(bashio::config 'jingles.every' 4)" \
+    --argjson live_enabled "$(bashio::config 'live.enabled' true)" \
+    --argjson live_port "${LIVE_PORT}" \
+    --arg live_password "${LIVE_PASSWORD}" \
+    --argjson api_port "${API_PORT}" \
+    --arg api_token "${API_TOKEN}" \
+    --arg state_dir "${STATE_DIR}" \
+    '{
+        log_level: $log_level,
+        station: {name: $name, description: $description, genre: $genre},
+        icecast: {port: $icecast_port, password: $source_password},
+        playlists: $playlists,
+        slots: $slots,
+        crossfade: ($crossfade | tonumber),
+        normalize: $normalize,
+        jingles: {enabled: $jingles_enabled, folder: $jingles_folder, every: $jingles_every},
+        live: {enabled: $live_enabled, port: $live_port, password: $live_password},
+        api: {port: $api_port, token: $api_token},
+        state_dir: $state_dir
+    }' > "${RUN_DIR}/config.json"
+
+# ── Icecast streams ──────────────────────────────────────────────────────────
+MP3_BITRATE=$(bashio::config 'streams.mp3_bitrate' 128)
+STREAMS=("/radio.mp3 (MP3 ${MP3_BITRATE} kbps)")
+{
+    echo "# Generated by init-liquidsoap from the add-on options"
+    echo "icecast_stream(id=\"stream_mp3\", \"radio.mp3\"," \
+        "%ffmpeg(format=\"mp3\", %audio(codec=\"libmp3lame\", b=\"${MP3_BITRATE}k\")))"
+    if bashio::config.true 'streams.aac'; then
+        bitrate=$(bashio::config 'streams.aac_bitrate' 96)
+        STREAMS+=("/radio.aac (AAC ${bitrate} kbps)")
+        echo "icecast_stream(id=\"stream_aac\", \"radio.aac\"," \
+            "%ffmpeg(format=\"adts\", %audio(codec=\"aac\", b=\"${bitrate}k\")))"
+    fi
+    if bashio::config.true 'streams.opus'; then
+        bitrate=$(bashio::config 'streams.opus_bitrate' 96)
+        STREAMS+=("/radio.opus (Opus ${bitrate} kbps)")
+        echo "icecast_stream(id=\"stream_opus\", \"radio.opus\"," \
+            "%ffmpeg(format=\"ogg\", %audio(codec=\"libopus\", samplerate=48000, b=\"${bitrate}k\")))"
+    fi
+} > "${RUN_DIR}/streams.liq"
+bashio::log.info "Streams on port ${ICECAST_PORT}: ${STREAMS[*]}"
+
+chown -R root:liquidsoap "${RUN_DIR}"
+chmod 750 "${RUN_DIR}"
+chmod 640 "${RUN_DIR}/config.json" "${RUN_DIR}/streams.liq"
+
+# ── Script ───────────────────────────────────────────────────────────────────
+if bashio::config.true 'custom_script'; then
+    if [[ ! -f "${CUSTOM_SCRIPT}" ]]; then
+        cp /etc/liquidsoap/radio.liq "${CUSTOM_SCRIPT}"
+        bashio::log.info "Created ${CUSTOM_SCRIPT} from the default script"
+    fi
+    bashio::log.info "Using the custom script (addon_configs/<slug>/radio.liq)"
+    ln -sf "${CUSTOM_SCRIPT}" "${RUN_DIR}/radio.liq"
+else
+    ln -sf /etc/liquidsoap/radio.liq "${RUN_DIR}/radio.liq"
+fi
+
+# ── Icecast ──────────────────────────────────────────────────────────────────
+xml_escape() {
+    local value="${1//&/&amp;}"
+    value="${value//</&lt;}"
+    value="${value//>/&gt;}"
+    printf '%s' "${value}"
+}
+
+MAX_LISTENERS=$(bashio::config 'max_listeners' 100)
+cat > "${ICECAST_DIR}/icecast.xml" << EOF
+<icecast>
+    <location>Home Assistant</location>
+    <admin>icemaster@localhost</admin>
+    <limits>
+        <clients>$((MAX_LISTENERS + 10))</clients>
+        <sources>10</sources>
+        <queue-size>524288</queue-size>
+        <client-timeout>30</client-timeout>
+        <header-timeout>15</header-timeout>
+        <source-timeout>10</source-timeout>
+        <burst-size>65535</burst-size>
+    </limits>
+    <authentication>
+        <source-password>$(xml_escape "${SOURCE_PASSWORD}")</source-password>
+        <admin-user>admin</admin-user>
+        <admin-password>$(xml_escape "${ADMIN_PASSWORD}")</admin-password>
+    </authentication>
+    <listen-socket>
+        <port>${ICECAST_PORT}</port>
+    </listen-socket>
+    <http-headers>
+        <header name="Access-Control-Allow-Origin" value="*" />
+    </http-headers>
+    <mount type="default">
+        <max-listeners>${MAX_LISTENERS}</max-listeners>
+    </mount>
+    <fileserve>1</fileserve>
+    <paths>
+        <basedir>/usr/share/icecast2</basedir>
+        <logdir>/dev</logdir>
+        <webroot>/usr/share/icecast2/web</webroot>
+        <adminroot>/usr/share/icecast2/admin</adminroot>
+        <alias source="/" destination="/status.xsl" />
+    </paths>
+    <logging>
+        <errorlog>-</errorlog>
+        <accesslog>null</accesslog>
+        <loglevel>${ICECAST_LOG_LEVEL}</loglevel>
+        <logsize>1000000000</logsize>
+    </logging>
+    <security>
+        <chroot>0</chroot>
+    </security>
+</icecast>
+EOF
+chown "root:$(id -gn icecast2)" "${ICECAST_DIR}/icecast.xml"
+chmod 640 "${ICECAST_DIR}/icecast.xml"

@@ -1,0 +1,80 @@
+---
+configuration:
+  log_level:
+    name: Log level
+    description: Verbosity of the Liquidsoap, Icecast and add-on log.
+  station_name:
+    name: Station name
+    description: Name of the station, sent to listeners with the streams.
+  station_description:
+    name: Station description
+    description: Description of the station, sent to listeners with the streams.
+  station_genre:
+    name: Station genre
+    description: Genre of the station, sent to listeners with the streams.
+  music_folder:
+    name: Music folder
+    description: Folder with the main playlist (audio files and subfolders). A relative path is inside /media; an absolute path may be in /media, /share or /config (the add-on config folder).
+  playlist_mode:
+    name: Playlist mode
+    description: "randomize: shuffle the folder and play every track once per round; normal: play in order; random: pick any track every time."
+  crossfade:
+    name: Crossfade
+    description: Crossfade between tracks, in seconds. 0 disables it.
+  normalize:
+    name: Normalize loudness
+    description: Even out the loudness between tracks.
+  jingles:
+    name: Jingles
+    description: Play a jingle from the jingles folder every few tracks. Folders work as for the music folder.
+    fields:
+      enabled:
+        name: Enabled
+      folder:
+        name: Folder
+      every:
+        name: Every N tracks
+  live:
+    name: Live DJ input
+    description: DJ software (BUTT, Mixxx, ...) connects to port 8005, mount /live, user source; the live show takes over the playlist while it is connected. Leave the password empty to generate one.
+    fields:
+      enabled:
+        name: Enabled
+      password:
+        name: Password
+  schedule:
+    name: Schedule
+    description: "Playlists by time of day: name, folder (as for the music folder), start and end (HH:MM, 24:00 for midnight), optional days (e.g. mon-fri or sat,sun) and mode. Outside of every slot the main playlist plays."
+  streams:
+    name: Streams
+    description: Streams served by Icecast on port 8000. /radio.mp3 is always on; /radio.aac and /radio.opus are optional.
+    fields:
+      mp3_bitrate:
+        name: MP3 bitrate (kbps)
+      aac:
+        name: AAC stream
+      aac_bitrate:
+        name: AAC bitrate (kbps)
+      opus:
+        name: Opus stream
+      opus_bitrate:
+        name: Opus bitrate (kbps)
+  admin_password:
+    name: Icecast admin password
+    description: Password of the admin user of the Icecast web interface. Leave empty to generate one (shown in the log).
+  source_password:
+    name: Icecast source password
+    description: Password used by Liquidsoap and other sources to stream to Icecast. Leave empty to generate one.
+  api_token:
+    name: API token
+    description: Token for the HTTP control API on port 8010. Leave empty to generate one (shown in the log).
+  max_listeners:
+    name: Maximum listeners
+    description: Maximum number of listeners per stream (default 100).
+  custom_script:
+    name: Custom script
+    description: Run radio.liq from the add-on config folder instead of the generated station. It is created from the default script on first start.
+network:
+  8000/tcp: Icecast (listeners and web admin)
+  8005/tcp: Live input for DJ software
+  8010/tcp: HTTP control API

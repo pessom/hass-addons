@@ -15,6 +15,8 @@
 # Add-on specific behaviour lives in tests/<addon>/hooks.sh, which may define:
 #   READY_TIMEOUT     seconds to wait for readiness (default 120)
 #   EXPECT_RUNNING    0 if the add-on is expected to stop (e.g. no hardware)
+#   prepare           prepares test files in ${WORK_DIR} (e.g. media) once
+#   adjust_options    jq filter applied to the options of both versions
 #   ready <ctr>       succeeds when the add-on is ready
 #   write_data <ctr>  writes test data
 #   verify_data <ctr> succeeds when the test data survived the upgrade
@@ -43,6 +45,8 @@ HOSTNAME_="local-${ADDON//_/-}"
 
 READY_TIMEOUT=120
 EXPECT_RUNNING=1
+prepare() { return 0; }
+adjust_options() { cat; }
 ready() { return 0; }
 write_data() { return 0; }
 verify_data() { return 0; }
@@ -90,7 +94,7 @@ yaml_options_to_json() {
         yq -o=json '.options // {}' "${1}"
     else
         python3 -c 'import json, sys, yaml; print(json.dumps(yaml.safe_load(open(sys.argv[1])).get("options") or {}))' "${1}"
-    fi
+    fi | adjust_options
 }
 
 build() {
@@ -102,7 +106,8 @@ build() {
         echo "Architecture ${ARCH} is not defined in ${dir}/build.yaml" >&2
         return 1
     fi
-    docker build --quiet --build-arg "BUILD_FROM=${build_from}" -t "${image}" "${dir}" > /dev/null
+    docker build --quiet --build-arg "BUILD_FROM=${build_from}" --build-arg "BUILD_ARCH=${ARCH}" \
+        -t "${image}" "${dir}" > /dev/null
 }
 
 container_running() {
@@ -125,6 +130,7 @@ start() {
         -v "${WORK_DIR}/ssl:/ssl" \
         -v "${WORK_DIR}/share:/share" \
         -v "${WORK_DIR}/config:/config" \
+        -v "${WORK_DIR}/media:/media" \
         "${1}")
 }
 
@@ -148,8 +154,10 @@ dump_log() {
 
 # ── Prepare images and options ────────────────────────────────────────────────
 mkdir -p "${WORK_DIR}/data" "${WORK_DIR}/ssl" "${WORK_DIR}/share" "${WORK_DIR}/config" \
+    "${WORK_DIR}/media" \
     "${WORK_DIR}/previous"
 docker network create "${NETWORK}" > /dev/null
+prepare
 
 log "Building ${ADDON} (current)"
 build "${ADDON_DIR}" "${NEW_IMAGE}"

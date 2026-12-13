@@ -1,0 +1,18 @@
+#!/command/with-contenv bashio
+# shellcheck shell=bash
+# ==============================================================================
+# Start the Liquidsoap radio automation
+# ==============================================================================
+set -e
+
+# Icecast must accept the source connection before the streams start
+for _ in $(seq 30); do
+    if curl -fs -o /dev/null http://127.0.0.1:8000/status-json.xsl; then
+        break
+    fi
+    sleep 1
+done
+
+bashio::log.info "Starting Liquidsoap..."
+cd /data/liquidsoap
+exec s6-setuidgid liquidsoap liquidsoap /run/liquidsoap/radio.liq

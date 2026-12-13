@@ -1,5 +1,6 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2034 # variables are read by tests/addon_upgrade.sh
+# shellcheck disable=SC2154 # WORK_DIR, MOCK and MOCK_IMAGE come from tests/addon_upgrade.sh
 # Hooks for tests/addon_upgrade.sh: the station plays generated test tones.
 # The generated credentials and the playlist chosen with the HTTP API are kept
 # in /data and must survive the upgrade; the MP3, AAC and Opus streams must
@@ -63,6 +64,7 @@ write_data() {
     local live_password
     local path
     local page
+    local ip
     docker exec "${ctr}" cat /data/secrets/api_token > "${WORK_DIR}/api_token"
     docker exec "${ctr}" cat /data/secrets/admin_password > "${WORK_DIR}/admin_password"
 
@@ -110,10 +112,22 @@ write_data() {
         fi
     done
 
-    # A DJ (our own MP3 stream sent back to the live input) takes over
-    docker exec -d "${ctr}" sh -c "curl -s http://127.0.0.1:8000/radio.mp3 \
-        | curl -s --http1.0 -T - -H 'Content-Type: audio/mpeg' \
-            -u 'source:${live_password}' http://127.0.0.1:8005/live"
+    # A DJ takes over: a client in the mock container connects like BUTT
+    # (SOURCE method) from outside the add-on container and sends the add-on's
+    # own MP3 stream back to the live input
+    ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "${ctr}")
+    docker exec -d "${MOCK}" python3 -c '
+import base64, socket, sys, urllib.request
+host, password = sys.argv[1], sys.argv[2]
+stream = urllib.request.urlopen(f"http://{host}:8000/radio.mp3")
+dj = socket.create_connection((host, 8005))
+auth = base64.b64encode(f"source:{password}".encode()).decode()
+dj.sendall((f"SOURCE /live HTTP/1.0\r\nAuthorization: Basic {auth}\r\n"
+            "Content-Type: audio/mpeg\r\nIce-Name: test DJ\r\n\r\n").encode())
+print("live input:", dj.recv(1024), flush=True)
+while data := stream.read(4096):
+    dj.sendall(data)
+' "${ip}" "${live_password}"
     for _ in $(seq 20); do
         api "${ctr}" http://127.0.0.1:8010/api/status | jq -e '.live' > /dev/null && break
         sleep 1
@@ -126,7 +140,7 @@ write_data() {
         echo "live page does not show the DJ on air" >&2
         return 1
     }
-    docker exec "${ctr}" pkill -f 'curl -s --http1.0' || true
+    docker exec "${MOCK}" pkill -f 'import base64' || true
 
     # Icecast admin works with the generated password
     docker exec "${ctr}" curl -fs -o /dev/null \

@@ -371,3 +371,64 @@ harbor.http.register(
 harbor.http.register(
   port=cfg.api.port, method="POST", "/api/playlist", api_playlist
 )
+
+# ── Live DJ page ─────────────────────────────────────────────────────────────
+# A browser opening the live input port gets the live state and the settings
+# for DJ software (without the password) instead of an error.
+def live_page(req, response) =
+  host = r/:[0-9]+$/.replace(fun (_) -> "", request_header(req, "host"))
+  host = string.escape.html(if host == "" then "localhost" else host end)
+  station = string.escape.html(cfg.station.name)
+  state =
+    if
+      live_on()
+    then
+      "On air: a DJ is connected"
+    else
+      "Off air: the playlist is playing"
+    end
+  response.html(
+    "<!DOCTYPE html>
+<html lang=\"en\">
+<head>
+<meta charset=\"utf-8\">
+<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">
+<title>#{station} - live input</title>
+<style>
+body { font-family: system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; color: #222; }
+table { border-collapse: collapse; }
+td { padding: .3rem 1rem .3rem 0; }
+td:first-child { color: #666; }
+code { background: #f2f2f2; padding: .1rem .3rem; border-radius: 3px; }
+.state { font-weight: bold; }
+</style>
+</head>
+<body>
+<h1>#{station}</h1>
+<p class=\"state\">#{state}</p>
+<h2>Go live</h2>
+<p>Connect your DJ software (BUTT, Mixxx, ...) with these settings; the live
+show takes over the playlist while it is connected.</p>
+<table>
+<tr><td>Server type</td><td>Icecast</td></tr>
+<tr><td>Address</td><td><code>#{host}</code></td></tr>
+<tr><td>Port</td><td><code>#{cfg.live.port}</code></td></tr>
+<tr><td>Mount</td><td><code>live</code></td></tr>
+<tr><td>User</td><td><code>source</code></td></tr>
+<tr><td>Password</td><td>the live password from the add-on log or options</td></tr>
+</table>
+<h2>Listen</h2>
+<p><a href=\"http://#{host}:#{cfg.icecast.port}/radio.mp3\">Stream</a> &middot;
+<a href=\"http://#{host}:#{cfg.icecast.port}/\">Icecast status</a></p>
+</body>
+</html>
+"
+  )
+end
+
+if
+  cfg.live.enabled
+then
+  harbor.http.register(port=cfg.live.port, method="GET", "/", live_page)
+  harbor.http.register(port=cfg.live.port, method="GET", "/live", live_page)
+end

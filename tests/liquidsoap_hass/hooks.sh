@@ -60,6 +60,9 @@ ready() { docker exec "${1}" /usr/local/bin/liquidsoap-healthcheck; }
 write_data() {
     local ctr="${1}"
     local file
+    local live_password
+    local path
+    local page
     docker exec "${ctr}" cat /data/secrets/api_token > "${WORK_DIR}/api_token"
     docker exec "${ctr}" cat /data/secrets/admin_password > "${WORK_DIR}/admin_password"
 
@@ -92,6 +95,38 @@ write_data() {
     api "${ctr}" -X POST http://127.0.0.1:8010/api/skip > /dev/null || return 1
     api "${ctr}" -X POST "http://127.0.0.1:8010/api/playlist?name=music&skip=true" \
         | jq -e '.playlist == "music"' > /dev/null || return 1
+
+    # The live input port shows the DJ page, without the password
+    live_password=$(docker exec "${ctr}" cat /data/secrets/live_password)
+    for path in / /live; do
+        page=$(docker exec "${ctr}" curl -fsS --max-time 5 "http://127.0.0.1:8005${path}") || return 1
+        grep 'Off air' <<< "${page}" > /dev/null || {
+            echo "live page ${path} does not show the live state" >&2
+            return 1
+        }
+        if grep -F "${live_password}" <<< "${page}" > /dev/null; then
+            echo "live page ${path} shows the password" >&2
+            return 1
+        fi
+    done
+
+    # A DJ (our own MP3 stream sent back to the live input) takes over
+    docker exec -d "${ctr}" sh -c "curl -s http://127.0.0.1:8000/radio.mp3 \
+        | curl -s --http1.0 -T - -H 'Content-Type: audio/mpeg' \
+            -u 'source:${live_password}' http://127.0.0.1:8005/live"
+    for _ in $(seq 20); do
+        api "${ctr}" http://127.0.0.1:8010/api/status | jq -e '.live' > /dev/null && break
+        sleep 1
+    done
+    api "${ctr}" http://127.0.0.1:8010/api/status | jq -e '.live' > /dev/null || {
+        echo "live DJ connection was not detected" >&2
+        return 1
+    }
+    docker exec "${ctr}" curl -fsS --max-time 5 http://127.0.0.1:8005/ | grep 'On air' > /dev/null || {
+        echo "live page does not show the DJ on air" >&2
+        return 1
+    }
+    docker exec "${ctr}" pkill -f 'curl -s --http1.0' || true
 
     # Icecast admin works with the generated password
     docker exec "${ctr}" curl -fs -o /dev/null \

@@ -101,7 +101,8 @@ or [Mixxx](https://mixxx.org/) can go live:
 | Password | the live password from the log or options |
 
 The live show takes over at once and the playlist resumes when the DJ
-disconnects.
+disconnects. Opening `http://<home-assistant>:8005/` in a browser shows
+whether a DJ is on air and these settings (without the password).
 
 ## Streams
 
@@ -189,7 +190,7 @@ script in the add-on repository when updating.
 | Port | Description |
 |---|---|
 | 8000 | Icecast: streams, status page and web admin |
-| 8005 | Live DJ input (only with `live.enabled`) |
+| 8005 | Live DJ input and DJ info page (only with `live.enabled`) |
 | 8010 | HTTP control API |
 
 Disable a port in the **Network** section if you do not need it outside of

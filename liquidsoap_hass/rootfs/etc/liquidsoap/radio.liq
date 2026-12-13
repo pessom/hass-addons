@@ -213,9 +213,9 @@ now_playing = ref([])
 radio.on_metadata(synchronous=true, fun (m) -> now_playing := m)
 
 # ── Icecast streams ──────────────────────────────────────────────────────────
-def icecast_stream(~id, mount, encoder) =
+def icecast_stream(~stream_id, mount, stream_format) =
   output.icecast(
-    id=id,
+    id=stream_id,
     host="127.0.0.1",
     port=cfg.icecast.port,
     password=cfg.icecast.password,
@@ -223,7 +223,7 @@ def icecast_stream(~id, mount, encoder) =
     name=cfg.station.name,
     description=cfg.station.description,
     genre=cfg.station.genre,
-    encoder,
+    stream_format,
     radio
   )
 end
@@ -232,23 +232,25 @@ end
 
 # ── HTTP API ─────────────────────────────────────────────────────────────────
 # Requests need the API token, as "Authorization: Bearer <token>" or ?token=.
-def request_header(request, name) =
+def request_header(req, name) =
   found =
     list.filter(
-      fun (h) -> string.case(lower=true, fst(h)) == name, request.headers
+      fun (h) -> string.case(lower=true, fst(h)) == name, req.headers
     )
   if list.is_empty(found) then "" else snd(list.hd(found)) end
 end
 
-def authorized(request) =
-  request_header(request, "authorization") == "Bearer #{cfg.api.token}"
+def authorized(req) =
+  request_header(req, "authorization") == "Bearer #{cfg.api.token}"
 or
-  request.query["token"] == cfg.api.token
+  req.query["token"] == cfg.api.token
 end
 
-def reply(response, code, data) =
+# body: JSON text from json.stringify (each call may use another record type)
+def reply(response, code, body) =
   response.status_code(code)
-  response.json(data)
+  response.content_type("application/json; charset=utf-8")
+  response.data(body)
 end
 
 def station_status() =
@@ -271,34 +273,34 @@ def station_status() =
 end
 
 def api_health(_, response) =
-  reply(response, 200, {status="ok"})
+  reply(response, 200, json.stringify({status="ok"}))
 end
 
-def api_status(request, response) =
+def api_status(req, response) =
   if
-    authorized(request)
+    authorized(req)
   then
-    reply(response, 200, station_status())
+    reply(response, 200, json.stringify(station_status()))
   else
-    reply(response, 401, {error="unauthorized"})
+    reply(response, 401, json.stringify({error="unauthorized"}))
   end
 end
 
-def api_skip(request, response) =
+def api_skip(req, response) =
   if
-    authorized(request)
+    authorized(req)
   then
     source.skip(automation)
-    reply(response, 200, {result="skipped"})
+    reply(response, 200, json.stringify({result="skipped"}))
   else
-    reply(response, 401, {error="unauthorized"})
+    reply(response, 401, json.stringify({error="unauthorized"}))
   end
 end
 
 # file: a path inside /media, /share or /config (relative paths are inside
 # /media) or an http(s) URL
-def api_queue(request, response) =
-  target = request.query["file"]
+def api_queue(req, response) =
+  target = req.query["file"]
   uri =
     if
       r/^(\/|https?:\/\/)/.test(target)
@@ -315,42 +317,44 @@ def api_queue(request, response) =
   and
     file.exists(uri)
   if
-    not authorized(request)
+    not authorized(req)
   then
-    reply(response, 401, {error="unauthorized"})
+    reply(response, 401, json.stringify({error="unauthorized"}))
   elsif
     target != "" and (is_remote or is_local)
   then
     requests.push.uri(uri)
-    reply(response, 200, {result="queued", uri=uri})
+    reply(response, 200, json.stringify({result="queued", uri=uri}))
   else
     reply(
       response,
       400,
-      {
-        error=
-          "file must be an existing file in /media, /share or /config, or an http(s) URL"
-      }
+      json.stringify(
+        {
+          error=
+            "file must be an existing file in /media, /share or /config, or an http(s) URL"
+        }
+      )
     )
   end
 end
 
 # name: a playlist name, or "auto" to follow the schedule again;
 # skip=true switches at once instead of after the current track
-def api_playlist(request, response) =
-  name = request.query["name"]
+def api_playlist(req, response) =
+  name = req.query["name"]
   if
-    not authorized(request)
+    not authorized(req)
   then
-    reply(response, 401, {error="unauthorized"})
+    reply(response, 401, json.stringify({error="unauthorized"}))
   elsif
     name == "auto" or list.mem(name, playlist_names)
   then
     set_forced(if name == "auto" then "" else name end)
-    if request.query["skip"] == "true" then source.skip(automation) end
-    reply(response, 200, {result="ok", playlist=current_playlist()})
+    if req.query["skip"] == "true" then source.skip(automation) end
+    reply(response, 200, json.stringify({result="ok", playlist=current_playlist()}))
   else
-    reply(response, 400, {error="unknown playlist", playlists=playlist_names})
+    reply(response, 400, json.stringify({error="unknown playlist", playlists=playlist_names}))
   end
 end
 

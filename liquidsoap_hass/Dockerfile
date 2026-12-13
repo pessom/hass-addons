@@ -26,7 +26,7 @@ RUN case "${BUILD_ARCH}" in \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         /tmp/liquidsoap.deb \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        -t "${ICECAST_RELEASE}" icecast2 \
+        -t "${ICECAST_RELEASE}" icecast2 media-types \
     && rm -rf /tmp/liquidsoap.deb /var/lib/apt/lists/* \
     && (getent passwd liquidsoap > /dev/null \
         || useradd --system --home-dir /data/liquidsoap --no-create-home \

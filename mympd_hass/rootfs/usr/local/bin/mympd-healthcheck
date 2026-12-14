@@ -1,12 +1,13 @@
 #!/bin/bash
 # ==============================================================================
 # Docker HEALTHCHECK: healthy when MPD answers, myMPD serves its web interface
-# and Icecast has the MPD stream.
+# and Icecast serves the MPD stream.
 # ==============================================================================
 set -euo pipefail
 
 /usr/local/bin/mpc-lite ping > /dev/null
 curl -fs -o /dev/null --max-time 5 http://127.0.0.1:8099/
-curl -fs --max-time 5 http://127.0.0.1:8000/status-json.xsl \
-    | jq -e '[.icestats.source] | flatten | map(select(. != null and (.listenurl // "" | endswith("/autodj.mp3")))) | length > 0' \
-        > /dev/null
+# The MPD mount is hidden from the status page: request the stream itself
+# (the transfer never ends, so only the status code is checked)
+code=$(curl -s --max-time 2 -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/autodj.mp3 || true)
+[[ "${code}" == "200" ]]

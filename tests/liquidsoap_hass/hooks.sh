@@ -36,7 +36,7 @@ tone("/share/radio/evening/tone-c.wav", 880)
 # Extra streams and a schedule slot that is always active
 adjust_options() {
     jq '.streams.aac = true | .streams.opus = true
-        | .schedule = [{name: "evening", folder: "/share/radio/evening", start: "00:00", end: "24:00"}]'
+        | .schedule = [{name: "evening", folder: "/share/radio/evening", days: "mon-sun", start: "00:00", end: "24:00"}]'
 }
 
 api() {

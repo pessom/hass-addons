@@ -8,9 +8,9 @@ RUN apk add --no-cache mpd mympd icecast mailcap \
     && (getent passwd mympd > /dev/null || adduser -S -D -H mympd) \
     && (getent passwd icecast > /dev/null || adduser -S -D -H icecast) \
     && test -d /usr/share/icecast/web \
-    && mpd --version | head -n 1 \
-    && mympd --version \
-    && icecast -v
+    && mpd --version > /dev/null \
+    && mympd --version > /dev/null \
+    && icecast -v > /dev/null
 
 COPY rootfs /
 

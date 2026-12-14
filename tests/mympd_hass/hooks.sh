@@ -119,8 +119,11 @@ write_data() {
 
     # myMPD answers on the ingress port
     page=$(docker exec "${MOCK}" python3 -c '
-import sys, urllib.request
-print(urllib.request.urlopen(sys.argv[1], timeout=10).read().decode())
+import gzip, sys, urllib.request
+body = urllib.request.urlopen(sys.argv[1], timeout=10).read()
+if body[:2] == b"\x1f\x8b":  # myMPD serves its files gzip compressed
+    body = gzip.decompress(body)
+print(body.decode())
 ' "http://$(addon_ip "${ctr}"):8099/") || return 1
     grep -i 'mympd' <<< "${page}" > /dev/null || {
         echo "myMPD did not serve its web interface" >&2

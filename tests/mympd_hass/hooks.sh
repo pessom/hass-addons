@@ -133,18 +133,21 @@ print(body.decode())
     # Data kept by MPD: a stored playlist and the crossfade setting
     mpd "${ctr}" 'playlistadd "upgrade_test" "tone-a.wav"' 'crossfade 3' > /dev/null || return 1
 
-    # A DJ takes over the public mount
+    # A DJ takes over the public mount. It sends its own audio (silent MP3
+    # frames in real time): the MPD stream would move to the DJ mount itself.
     docker exec -d "${MOCK}" python3 -c '
-import base64, socket, sys, urllib.request
+import base64, socket, sys, time
 host, password = sys.argv[1], sys.argv[2]
-stream = urllib.request.urlopen(f"http://{host}:8000/autodj.mp3")
+# MPEG-1 Layer III, 128 kbps, 44.1 kHz, stereo: 417 bytes, 26.1 ms per frame
+frame = bytes([0xFF, 0xFB, 0x90, 0x64]) + bytes(413)
 dj = socket.create_connection((host, 8000))
 auth = base64.b64encode(f"source:{password}".encode()).decode()
 dj.sendall((f"SOURCE /radio.mp3 HTTP/1.0\r\nAuthorization: Basic {auth}\r\n"
             "Content-Type: audio/mpeg\r\nIce-Name: test DJ\r\n\r\n").encode())
 print("live:", dj.recv(1024), flush=True)
-while data := stream.read(4096):
-    dj.sendall(data)
+while True:
+    dj.sendall(frame * 38)
+    time.sleep(0.99)
 ' "$(addon_ip "${ctr}")" "${live_password}"
     for _ in $(seq 20); do
         docker exec "${ctr}" curl -fs http://127.0.0.1:8000/status-json.xsl \
@@ -156,10 +159,11 @@ while data := stream.read(4096):
         | jq -e '[.icestats.source] | flatten | map(select(.server_name == "test DJ")) | length > 0' \
             > /dev/null || {
         echo "the live DJ did not take over /radio.mp3" >&2
+        docker exec "${ctr}" curl -fs http://127.0.0.1:8000/status-json.xsl >&2
         return 1
     }
     stream_has_audio "${ctr}" /radio.mp3 || return 1
-    docker exec "${MOCK}" pkill -f 'import base64' || true
+    docker exec "${MOCK}" pkill -f 'test DJ' || true
 
     # Icecast admin works with the generated password
     docker exec "${ctr}" curl -fs -o /dev/null \

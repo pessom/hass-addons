@@ -243,7 +243,7 @@ cat > "${ICECAST_DIR}/icecast.xml" << EOF
         <username>source</username>
         <password>$(xml_escape "${MOUNT_PASSWORD}")</password>
         <fallback-mount>/autodj.mp3</fallback-mount>
-        <fallback-override>1</fallback-override>
+        <fallback-override>all</fallback-override>
         <max-listeners>${MAX_LISTENERS}</max-listeners>
         <stream-name>$(xml_escape "${STATION_NAME}")</stream-name>
         <stream-description>$(xml_escape "${STATION_DESCRIPTION}")</stream-description>

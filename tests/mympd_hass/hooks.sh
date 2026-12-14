@@ -151,12 +151,12 @@ while True:
 ' "$(addon_ip "${ctr}")" "${live_password}"
     for _ in $(seq 20); do
         docker exec "${ctr}" curl -fs http://127.0.0.1:8000/status-json.xsl \
-            | jq -e '[.icestats.source] | flatten | map(select(.server_name == "test DJ")) | length > 0' \
+            | jq -e '[.icestats.source] | flatten | map(select(.listenurl // "" | endswith("/radio.mp3"))) | length > 0' \
                 > /dev/null && break
         sleep 1
     done
     docker exec "${ctr}" curl -fs http://127.0.0.1:8000/status-json.xsl \
-        | jq -e '[.icestats.source] | flatten | map(select(.server_name == "test DJ")) | length > 0' \
+        | jq -e '[.icestats.source] | flatten | map(select(.listenurl // "" | endswith("/radio.mp3"))) | length > 0' \
             > /dev/null || {
         echo "the live DJ did not take over /radio.mp3" >&2
         docker exec "${ctr}" curl -fs http://127.0.0.1:8000/status-json.xsl >&2

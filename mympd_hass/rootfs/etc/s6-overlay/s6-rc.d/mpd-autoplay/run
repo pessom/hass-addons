@@ -30,14 +30,28 @@ fi
 if [[ "$(mpd_value state status)" == "play" ]]; then
     exit 0
 fi
-for _ in $(seq 60); do
-    if [[ "$(mpd_value playlistlength status)" -gt 0 ]] 2> /dev/null; then
-        if /usr/local/bin/mpc-lite play > /dev/null 2>&1; then
-            bashio::log.info "Playback started"
-        fi
-        exit 0
-    fi
+# queue_length: number of songs in the queue
+queue_length() {
+    local length
+    length=$(mpd_value playlistlength status)
+    echo "${length:-0}"
+}
+
+# The myMPD jukebox fills the queue; it needs a library larger than its
+# history, so a small library is queued as a whole and repeated instead
+for _ in $(seq 20); do
+    [[ "$(queue_length)" -gt 0 ]] && break
     sleep 1
 done
-bashio::log.warning "The queue is empty: add music to the library and start playback in myMPD"
+if [[ "$(queue_length)" -eq 0 && "$(mpd_value songs stats)" -gt 0 ]] 2> /dev/null; then
+    bashio::log.info "Queueing the whole library (the jukebox did not fill the queue)"
+    /usr/local/bin/mpc-lite 'add "/"' 'repeat 1' > /dev/null 2>&1 || true
+fi
+if [[ "$(queue_length)" -gt 0 ]]; then
+    if /usr/local/bin/mpc-lite play > /dev/null 2>&1; then
+        bashio::log.info "Playback started"
+    fi
+else
+    bashio::log.warning "The queue is empty: add music to the library and start playback in myMPD"
+fi
 exit 0

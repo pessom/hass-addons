@@ -1,5 +1,10 @@
 <!-- https://developers.home-assistant.io/docs/add-ons/presentation#keeping-a-changelog -->
 
+## 2.4.7-ha3
+
+- Fix: schedule entries without `days` were active on Sundays only instead of every day
+- Fix: an empty station description or genre was sent to listeners as "null"
+
 ## 2.4.7-ha2
 
 - The live input port (8005) shows a page for DJs in a browser: live state, connection settings for DJ software and links to the stream, instead of "page not found"

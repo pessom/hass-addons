@@ -97,9 +97,17 @@ conf_string() {
     printf '"%s"' "${value//\"/\\\"}"
 }
 
+# optional <key>: the option value, or nothing when it is not set
+# (bashio::config returns "null" for an unset option with an empty default)
+optional() {
+    if bashio::config.has_value "${1}"; then
+        bashio::config "${1}"
+    fi
+}
+
 STATION_NAME=$(bashio::config 'station_name')
-STATION_DESCRIPTION=$(bashio::config 'station_description' '')
-STATION_GENRE=$(bashio::config 'station_genre' '')
+STATION_DESCRIPTION=$(optional station_description)
+STATION_GENRE=$(optional station_genre)
 MP3_BITRATE=$(bashio::config 'streams.mp3_bitrate' 128)
 
 # shout_output <name> <mount> <encoder> <bitrate setting> <format>

@@ -1,0 +1,17 @@
+#!/command/with-contenv bashio
+# shellcheck shell=bash
+# ==============================================================================
+# Start the MPD music player (it streams to Icecast)
+# ==============================================================================
+set -e
+
+# Icecast must accept the source connections before the outputs start
+for _ in $(seq 30); do
+    if curl -fs -o /dev/null http://127.0.0.1:8000/status-json.xsl; then
+        break
+    fi
+    sleep 1
+done
+
+bashio::log.info "Starting MPD..."
+exec s6-setuidgid mpd mpd --no-daemon --stderr /run/mpd/mpd.conf

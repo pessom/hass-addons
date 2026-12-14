@@ -1,0 +1,54 @@
+---
+configuration:
+  log_level:
+    name: Log level
+    description: Verbosity of the MPD, myMPD, Icecast and add-on log.
+  music_folder:
+    name: Music folder
+    description: Folder with the music library. A relative path is inside /media; an absolute path may be in /media, /share or /config (the add-on config folder).
+  station_name:
+    name: Station name
+    description: Name of the station, sent to listeners with the streams.
+  station_description:
+    name: Station description
+    description: Description of the station, sent to listeners with the streams.
+  station_genre:
+    name: Station genre
+    description: Genre of the station, sent to listeners with the streams.
+  replaygain:
+    name: ReplayGain
+    description: "Even out the loudness with ReplayGain tags of the files: off, track, album or auto."
+  streams:
+    name: Streams
+    description: Streams served by Icecast. /radio.mp3 is always on; /radio.opus is optional.
+    fields:
+      mp3_bitrate:
+        name: MP3 bitrate (kbps)
+      opus:
+        name: Opus stream
+      opus_bitrate:
+        name: Opus bitrate (kbps)
+  live:
+    name: Live DJ
+    description: DJ software (BUTT, Mixxx, ...) streams MP3 to the Icecast port, mount /radio.mp3, user source; listeners move to the DJ and back automatically. Leave the password empty to generate one (shown in the log).
+    fields:
+      enabled:
+        name: Enabled
+      password:
+        name: Password
+  mpd_password:
+    name: MPD password
+    description: Password of MPD for MPD clients and the Home Assistant MPD integration. Leave empty to generate one (shown in the log).
+  admin_password:
+    name: Icecast admin password
+    description: Password of the admin user of the Icecast web interface. Leave empty to generate one (shown in the log).
+  source_password:
+    name: Icecast source password
+    description: Password used by MPD to stream to Icecast. Leave empty to generate one.
+  max_listeners:
+    name: Maximum listeners
+    description: Maximum number of listeners per stream (default 100).
+network:
+  8000/tcp: Icecast (listeners, live DJ input and web admin)
+  6600/tcp: MPD protocol (MPD clients from outside Home Assistant)
+  8099/tcp: myMPD web interface without Home Assistant login

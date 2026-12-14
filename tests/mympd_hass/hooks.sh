@@ -1,0 +1,184 @@
+# shellcheck shell=bash
+# shellcheck disable=SC2034 # variables are read by tests/addon_upgrade.sh
+# shellcheck disable=SC2154 # WORK_DIR, MOCK and MOCK_IMAGE come from tests/addon_upgrade.sh
+# Hooks for tests/addon_upgrade.sh: the station plays generated test tones.
+# A stored playlist, the crossfade setting, the myMPD jukebox setting and the
+# generated passwords are kept in /data and must survive the upgrade; MPD must
+# be playing again afterwards. The MPD, Icecast and myMPD ports are checked
+# from another container, like Home Assistant and listeners reach them.
+
+READY_TIMEOUT=240
+
+prepare() {
+    docker run --rm -v "${WORK_DIR}/media:/media" "${MOCK_IMAGE}" python3 -c '
+import math, os, struct, wave
+
+def tone(path, freq, seconds=30, rate=44100):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with wave.open(path, "wb") as out:
+        out.setnchannels(2)
+        out.setsampwidth(2)
+        out.setframerate(rate)
+        frames = bytearray()
+        for i in range(seconds * rate):
+            sample = int(8000 * math.sin(2 * math.pi * freq * i / rate))
+            frames += struct.pack("<hh", sample, sample)
+        out.writeframes(bytes(frames))
+
+for name, freq in (("tone-a", 440), ("tone-b", 660), ("tone-c", 880)):
+    tone(f"/media/radio/music/{name}.wav", freq)
+'
+}
+
+adjust_options() { jq '.streams.opus = true'; }
+
+addon_ip() {
+    docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "${1}"
+}
+
+# mpd <ctr> <command>...: run MPD commands from the mock container over TCP
+# with the add-on MPD password and print the answers
+mpd() {
+    local ctr="${1}"
+    shift
+    docker exec -i "${MOCK}" python3 - "$(addon_ip "${ctr}")" \
+        "$(cat "${WORK_DIR}/mpd_password")" "$@" << 'EOF'
+import socket, sys
+
+host, password, commands = sys.argv[1], sys.argv[2], sys.argv[3:]
+conn = socket.create_connection((host, 6600), timeout=30)
+reader = conn.makefile("r", encoding="utf-8")
+assert reader.readline().startswith("OK MPD")
+
+def send(command):
+    conn.sendall((command + "\n").encode())
+    lines = []
+    while True:
+        line = reader.readline().rstrip("\n")
+        if line == "OK":
+            return lines
+        if line.startswith("ACK"):
+            sys.exit(f"{command}: {line}")
+        lines.append(line)
+
+send(f'password "{password}"')
+for command in commands:
+    print("\n".join(send(command)))
+EOF
+}
+
+# http_bytes <ctr> <port> <path>: bytes received from the add-on in 5 seconds
+http_bytes() {
+    docker exec "${MOCK}" python3 -c '
+import sys, urllib.request
+data = b""
+try:
+    with urllib.request.urlopen(sys.argv[1], timeout=5) as resp:
+        while len(data) < 16384:
+            chunk = resp.read(4096)
+            if not chunk:
+                break
+            data += chunk
+except Exception as error:
+    print(error, file=sys.stderr)
+print(len(data))
+' "http://$(addon_ip "${1}"):${2}${3}"
+}
+
+stream_has_audio() {
+    local bytes
+    bytes=$(http_bytes "${1}" 8000 "${2}")
+    [[ "${bytes}" -ge 16384 ]] || {
+        echo "stream ${2}: only ${bytes} bytes" >&2
+        return 1
+    }
+}
+
+ready() {
+    docker exec "${1}" /usr/local/bin/mympd-healthcheck \
+        && docker exec "${1}" /usr/local/bin/mpc-lite status | grep -x 'state: play' > /dev/null
+}
+
+write_data() {
+    local ctr="${1}"
+    local page
+    local live_password
+    docker exec "${ctr}" cat /data/secrets/mpd_password > "${WORK_DIR}/mpd_password"
+    docker exec "${ctr}" cat /data/secrets/admin_password > "${WORK_DIR}/admin_password"
+    live_password=$(docker exec "${ctr}" cat /data/secrets/live_password)
+
+    # The first start scanned the library and the jukebox filled the queue
+    mpd "${ctr}" stats | grep -x 'songs: 3' > /dev/null || {
+        echo "the library was not scanned" >&2
+        return 1
+    }
+
+    # Listeners get the MPD stream through the public mount (fallback)
+    stream_has_audio "${ctr}" /radio.mp3 || return 1
+    stream_has_audio "${ctr}" /radio.opus || return 1
+
+    # myMPD answers on the ingress port
+    page=$(docker exec "${MOCK}" python3 -c '
+import sys, urllib.request
+print(urllib.request.urlopen(sys.argv[1], timeout=10).read().decode())
+' "http://$(addon_ip "${ctr}"):8099/") || return 1
+    grep -i 'mympd' <<< "${page}" > /dev/null || {
+        echo "myMPD did not serve its web interface" >&2
+        return 1
+    }
+
+    # Data kept by MPD: a stored playlist and the crossfade setting
+    mpd "${ctr}" 'playlistadd "upgrade_test" "tone-a.wav"' 'crossfade 3' > /dev/null || return 1
+
+    # A DJ takes over the public mount
+    docker exec -d "${MOCK}" python3 -c '
+import base64, socket, sys, urllib.request
+host, password = sys.argv[1], sys.argv[2]
+stream = urllib.request.urlopen(f"http://{host}:8000/autodj.mp3")
+dj = socket.create_connection((host, 8000))
+auth = base64.b64encode(f"source:{password}".encode()).decode()
+dj.sendall((f"SOURCE /radio.mp3 HTTP/1.0\r\nAuthorization: Basic {auth}\r\n"
+            "Content-Type: audio/mpeg\r\nIce-Name: test DJ\r\n\r\n").encode())
+print("live:", dj.recv(1024), flush=True)
+while data := stream.read(4096):
+    dj.sendall(data)
+' "$(addon_ip "${ctr}")" "${live_password}"
+    for _ in $(seq 20); do
+        docker exec "${ctr}" curl -fs http://127.0.0.1:8000/status-json.xsl \
+            | jq -e '[.icestats.source] | flatten | map(select(.server_name == "test DJ")) | length > 0' \
+                > /dev/null && break
+        sleep 1
+    done
+    docker exec "${ctr}" curl -fs http://127.0.0.1:8000/status-json.xsl \
+        | jq -e '[.icestats.source] | flatten | map(select(.server_name == "test DJ")) | length > 0' \
+            > /dev/null || {
+        echo "the live DJ did not take over /radio.mp3" >&2
+        return 1
+    }
+    stream_has_audio "${ctr}" /radio.mp3 || return 1
+    docker exec "${MOCK}" pkill -f 'import base64' || true
+
+    # Icecast admin works with the generated password
+    docker exec "${ctr}" curl -fs -o /dev/null \
+        -u "admin:$(cat "${WORK_DIR}/admin_password")" http://127.0.0.1:8000/admin/stats
+}
+
+verify_data() {
+    local ctr="${1}"
+    mpd "${ctr}" listplaylists | grep -x 'playlist: upgrade_test' > /dev/null || {
+        echo "stored playlist lost" >&2
+        return 1
+    }
+    mpd "${ctr}" status | grep -x 'xfade: 3' > /dev/null || {
+        echo "crossfade setting lost" >&2
+        return 1
+    }
+    [[ "$(docker exec "${ctr}" cat /data/mympd/state/default/jukebox_mode)" == "1" ]] || {
+        echo "myMPD jukebox setting lost" >&2
+        return 1
+    }
+    docker exec "${ctr}" curl -fs -o /dev/null \
+        -u "admin:$(cat "${WORK_DIR}/admin_password")" http://127.0.0.1:8000/admin/stats \
+        || return 1
+    stream_has_audio "${ctr}" /radio.mp3
+}

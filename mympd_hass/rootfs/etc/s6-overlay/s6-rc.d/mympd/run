@@ -1,0 +1,9 @@
+#!/command/with-contenv bashio
+# shellcheck shell=bash
+# ==============================================================================
+# Start the myMPD web interface
+# ==============================================================================
+set -e
+
+bashio::log.info "Starting myMPD..."
+exec s6-setuidgid mympd mympd --workdir /data/mympd --cachedir /data/mympd/cache

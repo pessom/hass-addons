@@ -1,0 +1,9 @@
+#!/command/with-contenv bashio
+# shellcheck shell=bash
+# ==============================================================================
+# Start the Icecast streaming server
+# ==============================================================================
+set -e
+
+bashio::log.info "Starting Icecast..."
+exec s6-setuidgid icecast2 icecast2 -c /run/icecast/icecast.xml

@@ -1,0 +1,7 @@
+---
+# https://github.com/orgs/home-assistant/packages?tab=packages&q=base-debian
+# Liquidsoap is not packaged for Alpine: the add-on uses the Debian base image
+# and the official Liquidsoap packages for Debian trixie.
+build_from:
+  aarch64: ghcr.io/home-assistant/aarch64-base-debian:trixie
+  amd64: ghcr.io/home-assistant/amd64-base-debian:trixie

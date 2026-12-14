@@ -43,6 +43,32 @@ Data is persisted in `/data/clickhouse/` and survives addon restarts and updates
 
 ---
 
+### Liquidsoap
+
+Your own internet radio station: Liquidsoap automation streamed by Icecast. Plays music from the Home Assistant media folder with crossfade, loudness normalization, a schedule of playlists, jingles and live DJ takeover, and offers an HTTP API to control it from Home Assistant.
+
+**Supported architectures:** aarch64, amd64
+
+**Ports:**
+| Port | Protocol | Description |
+|------|----------|-------------|
+| 8000 | HTTP | Icecast: streams (`/radio.mp3`, optional `/radio.aac`, `/radio.opus`), status page and web admin |
+| 8005 | HTTP | Live input for DJ software (mount `/live`) |
+| 8010 | HTTP | Control API: now playing, skip, queue, switch playlist |
+
+**Key configuration options:**
+- `music_folder` — folder with the main playlist: relative to `/media` (default `radio/music`) or an absolute path in `/media`, `/share` or the add-on config folder `/config`
+- `playlist_mode` / `crossfade` / `normalize` — playback
+- `schedule` — playlists by time of day and day of week
+- `jingles` — a jingle every N tracks
+- `live` — live DJ input
+- `streams` — MP3 bitrate, optional AAC and Opus streams
+- `custom_script` — run your own `radio.liq`
+
+Passwords and the API token are generated on first start (shown in the log) and kept in the add-on data. See [`liquidsoap_hass/DOCS.md`](liquidsoap_hass/DOCS.md) for the full documentation and Home Assistant examples.
+
+---
+
 ### Postfix
 
 Full-featured SMTP server with support for relay, TLS and SASL authentication.

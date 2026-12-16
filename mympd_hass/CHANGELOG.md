@@ -4,6 +4,7 @@
 
 - Fix: music on network storage (Settings → System → Storage) could not be read ("Permission denied"): MPD and myMPD now run as root, like the add-on itself
 - A clear warning in the log when the music folder is missing or not readable
+- Fix: listeners did not see the song titles ("error setting shout metadata"): MPD now streams with its own Icecast user that may update the titles
 
 ## 25.1.1-ha2
 

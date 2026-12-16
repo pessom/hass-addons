@@ -122,7 +122,7 @@ audio_output {
     host        "127.0.0.1"
     port        "${ICECAST_PORT}"
     mount       $(conf_string "${2}")
-    user        "source"
+    user        "mpd"
     password    $(conf_string "${SOURCE_PASSWORD}")
     protocol    "icecast2"
     encoder     "${3}"
@@ -205,6 +205,7 @@ xml_escape() {
     local value="${1//&/&amp;}"
     value="${value//</&lt;}"
     value="${value//>/&gt;}"
+    value="${value//\"/&quot;}"
     printf '%s' "${value}"
 }
 
@@ -234,6 +235,14 @@ cat > "${ICECAST_DIR}/icecast.xml" << EOF
         <source-password>$(xml_escape "${SOURCE_PASSWORD}")</source-password>
         <admin-user>admin</admin-user>
         <admin-password>$(xml_escape "${ADMIN_PASSWORD}")</admin-password>
+        <!-- MPD streams with this user. Unlike the legacy "source" user it
+             may also update the song titles: libshout sends them to
+             /admin/metadata, where only global users are accepted. -->
+        <role type="static" name="mpd" allow-method="get,options,post,source,put"
+              deny-web="*" deny-admin="*" allow-admin="metadata">
+            <option name="username" value="mpd" />
+            <option name="password" value="$(xml_escape "${SOURCE_PASSWORD}")" />
+        </role>
     </authentication>
     <listen-socket>
         <port>${ICECAST_PORT}</port>

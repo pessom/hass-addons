@@ -15,4 +15,5 @@ done
 
 bashio::log.info "Starting Liquidsoap..."
 cd /data/liquidsoap
-exec s6-setuidgid liquidsoap liquidsoap /run/liquidsoap/radio.liq
+# As root: network storage in /media is readable by root only
+exec liquidsoap /run/liquidsoap/radio.liq

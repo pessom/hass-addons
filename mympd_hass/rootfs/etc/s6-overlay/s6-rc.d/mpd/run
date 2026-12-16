@@ -14,4 +14,5 @@ for _ in $(seq 30); do
 done
 
 bashio::log.info "Starting MPD..."
-exec s6-setuidgid mpd mpd --no-daemon --stderr /run/mpd/mpd.conf
+# As root: network storage in /media is readable by root only
+exec mpd --no-daemon --stderr /run/mpd/mpd.conf

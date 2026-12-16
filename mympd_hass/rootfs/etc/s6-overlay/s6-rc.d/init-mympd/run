@@ -87,6 +87,9 @@ if [[ ! -d "${MUSIC_FOLDER}" ]]; then
     bashio::log.warning "Folder ${MUSIC_FOLDER} does not exist: create it" \
         "(e.g. with the Samba or File editor add-on), put audio files in it and" \
         "update the database in myMPD."
+elif [[ ! -r "${MUSIC_FOLDER}" || ! -x "${MUSIC_FOLDER}" ]]; then
+    bashio::log.warning "Folder ${MUSIC_FOLDER} is not readable: check the" \
+        "network storage in Settings → System → Storage."
 fi
 bashio::log.info "Music library: ${MUSIC_FOLDER}"
 

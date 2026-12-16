@@ -6,4 +6,5 @@
 set -e
 
 bashio::log.info "Starting myMPD..."
-exec s6-setuidgid mympd mympd --workdir /data/mympd --cachedir /data/mympd/cache
+# As root, like MPD: myMPD reads covers and lyrics from the music library
+exec mympd --workdir /data/mympd --cachedir /data/mympd/cache

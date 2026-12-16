@@ -1,5 +1,10 @@
 <!-- https://developers.home-assistant.io/docs/add-ons/presentation#keeping-a-changelog -->
 
+## 25.1.1-ha3
+
+- Fix: music on network storage (Settings → System → Storage) could not be read ("Permission denied"): MPD and myMPD now run as root, like the add-on itself
+- A clear warning in the log when the music folder is missing or not readable
+
 ## 25.1.1-ha2
 
 - Fix: the add-on was restarted every few minutes while MPD did not play (e.g. an empty library): the health check now requires the MPD stream only during playback

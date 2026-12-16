@@ -4,6 +4,8 @@
 
 - Fix: schedule entries without `days` were active on Sundays only instead of every day
 - Fix: an empty station description or genre was sent to listeners as "null"
+- Fix: music on network storage (Settings → System → Storage) could not be read: Liquidsoap now runs as root, like the add-on itself
+- A warning in the log when a music folder is not readable
 
 ## 2.4.7-ha2
 

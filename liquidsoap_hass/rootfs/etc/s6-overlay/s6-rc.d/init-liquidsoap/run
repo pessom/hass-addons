@@ -89,6 +89,9 @@ media_folder() {
     if [[ ! -d "${folder}" ]]; then
         bashio::log.warning "Folder ${folder} does not exist:" \
             "create it (e.g. with the Samba or File editor add-on) and put audio files in it." >&2
+    elif [[ ! -r "${folder}" || ! -x "${folder}" ]]; then
+        bashio::log.warning "Folder ${folder} is not readable:" \
+            "check the network storage in Settings → System → Storage." >&2
     fi
     printf '%s' "${folder}"
 }

@@ -1,5 +1,10 @@
 <!-- https://developers.home-assistant.io/docs/add-ons/presentation#keeping-a-changelog -->
 
+## 25.1.1-ha2
+
+- Fix: the add-on was restarted every few minutes while MPD did not play (e.g. an empty library): the health check now requires the MPD stream only during playback
+- Quieter log: Icecast logs only warnings and errors, except with `log_level: debug`
+
 ## 25.1.1-ha1
 
 - First release: myMPD 25.1.1 web interface for MPD 0.24.20, streamed by Icecast 2.5.0 (Alpine 3.24)

@@ -50,7 +50,7 @@ backups.
 
 | Option | Description |
 |---|---|
-| `log_level` | `debug`, `info`, `warning` or `error`. |
+| `log_level` | `debug`, `info`, `warning` or `error`. Icecast logs only warnings and errors, except with `debug`. |
 | `music_folder` | Music library. Default `radio/music` (see below). |
 | `station_name`, `station_description`, `station_genre` | Station details sent to listeners. |
 | `replaygain` | Even out the loudness with ReplayGain tags: `off`, `track`, `album` or `auto`. |

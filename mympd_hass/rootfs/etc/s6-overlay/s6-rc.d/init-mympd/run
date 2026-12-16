@@ -28,7 +28,7 @@ case "${LOG_LEVEL}" in
     debug) MPD_LOG_LEVEL=verbose ICECAST_LOG_LEVEL=4 MYMPD_LOG_LEVEL=7 ;;
     warning) MPD_LOG_LEVEL=notice ICECAST_LOG_LEVEL=2 MYMPD_LOG_LEVEL=4 ;;
     error) MPD_LOG_LEVEL=error ICECAST_LOG_LEVEL=1 MYMPD_LOG_LEVEL=3 ;;
-    *) MPD_LOG_LEVEL=notice ICECAST_LOG_LEVEL=3 MYMPD_LOG_LEVEL=5 ;;
+    *) MPD_LOG_LEVEL=notice ICECAST_LOG_LEVEL=2 MYMPD_LOG_LEVEL=5 ;;
 esac
 
 mkdir -p "${SECRETS_DIR}" "${MPD_DIR}/playlists" "${MYMPD_DIR}/config" \

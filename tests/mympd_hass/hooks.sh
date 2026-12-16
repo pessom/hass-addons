@@ -30,7 +30,7 @@ for name, freq in (("tone-a", 440), ("tone-b", 660), ("tone-c", 880)):
 '
 }
 
-adjust_options() { jq '.streams.opus = true'; }
+adjust_options() { jq '.streams.opus = true | .log_level = "debug"'; }
 
 addon_ip() {
     docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "${1}"
@@ -112,6 +112,13 @@ write_data() {
         echo "the library was not scanned" >&2
         return 1
     }
+
+    # MPD sends the song titles to Icecast
+    if docker logs "${ctr}" 2>&1 | grep 'error setting shout metadata' > /dev/null; then
+        echo "MPD could not set the stream metadata:" >&2
+        docker logs "${ctr}" 2>&1 | grep -iE 'metadata|admin|shout|401|403|405|auth' | head -n 60 >&2
+        return 1
+    fi
 
     # Listeners get the MPD stream through the public mount (fallback)
     stream_has_audio "${ctr}" /radio.mp3 || return 1

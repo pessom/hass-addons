@@ -117,8 +117,8 @@ write_data() {
     if docker logs "${ctr}" 2>&1 | grep 'error setting shout metadata' > /dev/null; then
         echo "MPD could not set the stream metadata:" >&2
         docker logs "${ctr}" 2>&1 \
-            | grep -E 'admin|metadata|shout|_handle_source|_handle_authed|processed: ok|EROR|safe method|Received|reject' \
-            | grep -v 'role anonymous processed: ok' | head -n 100 >&2
+            | grep -E 'admin_handle|metadata|shout|_handle_source|_handle_authed|processed|EROR|WARN|safe method|Received|reject|authenticat' \
+            | grep -vE 'role (anonymous|legacy-admin) processed|fserve|Trying' | head -n 100 >&2
         return 1
     fi
 

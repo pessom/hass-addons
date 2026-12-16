@@ -103,6 +103,7 @@ write_data() {
     local ctr="${1}"
     local page
     local live_password
+    local location
     docker exec "${ctr}" cat /data/secrets/mpd_password > "${WORK_DIR}/mpd_password"
     docker exec "${ctr}" cat /data/secrets/admin_password > "${WORK_DIR}/admin_password"
     live_password=$(docker exec "${ctr}" cat /data/secrets/live_password)
@@ -136,6 +137,20 @@ print(body.decode())
 ' "http://$(addon_ip "${ctr}"):8099/") || return 1
     grep -i 'mympd' <<< "${page}" > /dev/null || {
         echo "myMPD did not serve its web interface" >&2
+        return 1
+    }
+
+    # Behind ingress, redirects (e.g. to the "no cover" placeholder) keep the
+    # ingress path
+    location=$(docker exec "${MOCK}" python3 -c '
+import http.client, sys
+conn = http.client.HTTPConnection(sys.argv[1], 8099, timeout=10)
+conn.request("GET", "/albumart-thumb?offset=0&uri=tone-a.wav",
+             headers={"X-Ingress-Path": "/api/hassio_ingress/test"})
+print(conn.getresponse().getheader("Location", ""))
+' "$(addon_ip "${ctr}")") || return 1
+    [[ "${location}" == /api/hassio_ingress/test/assets/* ]] || {
+        echo "redirect without the ingress path: '${location}'" >&2
         return 1
     }
 

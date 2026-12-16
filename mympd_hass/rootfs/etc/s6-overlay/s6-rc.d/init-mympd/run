@@ -20,7 +20,7 @@ readonly ICECAST_DIR=/run/icecast
 readonly MPD_RUN_DIR=/run/mpd
 readonly ICECAST_PORT=8000
 readonly MPD_PORT=6600
-readonly MYMPD_PORT=8099
+readonly MYMPD_PORT=8098
 
 LOG_LEVEL=$(bashio::config 'log_level' 'info')
 bashio::log.level "${LOG_LEVEL}"
@@ -180,9 +180,10 @@ state_file() {
     printf '%s' "${2}" > "${MYMPD_DIR}/${1}"
 }
 
-# Web server for ingress (and the optional direct port), without TLS
+# Web server behind nginx (port 8099 for ingress and the optional direct
+# port), local only and without TLS
 state_file config/http "true"
-state_file config/http_host "0.0.0.0"
+state_file config/http_host "127.0.0.1"
 state_file config/http_port "${MYMPD_PORT}"
 state_file config/ssl "false"
 state_file config/loglevel "${MYMPD_LOG_LEVEL}"

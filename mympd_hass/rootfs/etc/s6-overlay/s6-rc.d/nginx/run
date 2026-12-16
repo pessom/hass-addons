@@ -1,0 +1,10 @@
+#!/command/with-contenv bashio
+# shellcheck shell=bash
+# ==============================================================================
+# Start nginx, the proxy for the myMPD web interface
+# ==============================================================================
+set -e
+
+mkdir -p /run/nginx
+bashio::log.info "Starting nginx..."
+exec nginx -c /etc/nginx/mympd-proxy.conf -g 'daemon off;'

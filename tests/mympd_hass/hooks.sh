@@ -116,7 +116,8 @@ write_data() {
     # MPD sends the song titles to Icecast
     if docker logs "${ctr}" 2>&1 | grep 'error setting shout metadata' > /dev/null; then
         echo "MPD could not set the stream metadata:" >&2
-        docker logs "${ctr}" 2>&1 | grep -iE 'metadata|admin|shout|401|403|405|auth' | head -n 60 >&2
+        docker logs "${ctr}" 2>&1 | sed -n '/Starting MPD/,/error setting shout metadata/p' \
+            | grep -vE 'event_stream|fserve|mympd |api  |worker' | head -n 300 >&2
         return 1
     fi
 

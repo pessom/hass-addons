@@ -119,7 +119,7 @@ write_data() {
         echo "MPD could not set the stream metadata:" >&2
         docker logs "${ctr}" 2>&1 \
             | grep -E 'admin_handle|metadata|shout|_handle_source|_handle_authed|processed|EROR|WARN|safe method|Received|reject|authenticat' \
-            | grep -vE 'role (anonymous|legacy-admin) processed|fserve|Trying' | head -n 100 >&2
+            | grep -vE 'processed: no match|role anonymous processed|fserve|Trying|CONFIG/' | head -n 100 >&2
         return 1
     fi
 

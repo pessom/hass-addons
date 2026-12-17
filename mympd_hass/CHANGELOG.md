@@ -5,7 +5,7 @@
 - Fix: music on network storage (Settings → System → Storage) could not be read ("Permission denied"): MPD and myMPD now run as root, like the add-on itself
 - A clear warning in the log when the music folder is missing or not readable
 - Fix: missing covers in the sidebar (ingress) showed broken images: nginx in front of myMPD adds the ingress path to its redirects (e.g. to the "no cover" placeholder)
-- Fix: listeners did not see the song titles ("error setting shout metadata"): MPD now streams with its own Icecast user that may update the titles
+- Fix: listeners did not see the song titles ("error setting shout metadata"): MPD streams to a local Icecast port that accepts its title updates
 
 ## 25.1.1-ha2
 

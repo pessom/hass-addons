@@ -19,6 +19,8 @@ readonly MEDIA_DIR=/media
 readonly ICECAST_DIR=/run/icecast
 readonly MPD_RUN_DIR=/run/mpd
 readonly ICECAST_PORT=8000
+# Local Icecast port for MPD only (see the Icecast configuration below)
+readonly ICECAST_MPD_PORT=8001
 readonly MPD_PORT=6600
 readonly MYMPD_PORT=8098
 
@@ -120,7 +122,7 @@ audio_output {
     type        "shout"
     name        $(conf_string "${1}")
     host        "127.0.0.1"
-    port        "${ICECAST_PORT}"
+    port        "${ICECAST_MPD_PORT}"
     mount       $(conf_string "${2}")
     user        "mpd"
     password    $(conf_string "${SOURCE_PASSWORD}")
@@ -236,9 +238,7 @@ cat > "${ICECAST_DIR}/icecast.xml" << EOF
         <source-password>$(xml_escape "${SOURCE_PASSWORD}")</source-password>
         <admin-user>admin</admin-user>
         <admin-password>$(xml_escape "${ADMIN_PASSWORD}")</admin-password>
-        <!-- MPD streams with this user. Unlike the legacy "source" user it
-             may also update the song titles: libshout sends them to
-             /admin/metadata, where only global users are accepted. -->
+        <!-- MPD streams with this user -->
         <role type="static" name="mpd" allow-method="get,options,post,source,put"
               deny-web="*" deny-admin="*" allow-admin="metadata">
             <option name="username" value="mpd" />
@@ -247,6 +247,17 @@ cat > "${ICECAST_DIR}/icecast.xml" << EOF
     </authentication>
     <listen-socket>
         <port>${ICECAST_PORT}</port>
+    </listen-socket>
+    <!-- Local port for MPD. libshout sends the song titles to /admin/metadata
+         without a password first and does not retry with it, so here (and
+         only here) that request is allowed without a password. -->
+    <listen-socket>
+        <port>${ICECAST_MPD_PORT}</port>
+        <bind-address>127.0.0.1</bind-address>
+        <authentication>
+            <role type="anonymous" name="mpd-metadata" match-method="get"
+                  allow-method="get" deny-web="*" deny-admin="*" allow-admin="metadata" />
+        </authentication>
     </listen-socket>
     <http-headers>
         <header name="Access-Control-Allow-Origin" value="*" />

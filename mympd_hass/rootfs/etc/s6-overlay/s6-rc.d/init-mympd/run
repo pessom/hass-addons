@@ -118,7 +118,7 @@ MP3_BITRATE=$(bashio::config 'streams.mp3_bitrate' 128)
 
 # httpd_output <name> <port> <encoder> <bitrate setting> <format>
 # A local HTTP stream that Icecast relays. The song titles travel in the
-# stream itself (ICY metadata for MP3, Ogg comments for Opus).
+# stream itself (ICY metadata for MP3, Ogg comments for Opus: opustags).
 httpd_output() {
     cat << EOF
 audio_output {
@@ -161,7 +161,8 @@ EOF
         "bitrate         \"${MP3_BITRATE}\"" "44100:16:2"
     if bashio::config.true 'streams.opus'; then
         httpd_output "${STATION_NAME} (Opus)" "${MPD_OPUS_PORT}" "opus" \
-            "bitrate         \"$(($(bashio::config 'streams.opus_bitrate' 96) * 1000))\"" "48000:16:2"
+            "bitrate         \"$(($(bashio::config 'streams.opus_bitrate' 96) * 1000))\"
+    opustags        \"yes\"" "48000:16:2"
     fi
 } > "${MPD_RUN_DIR}/mpd.conf"
 

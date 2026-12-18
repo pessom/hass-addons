@@ -163,6 +163,8 @@ for source in sources if isinstance(sources, list) else [sources]:
 ' "http://$(addon_ip "${ctr}"):8000/status-json.xsl") || return 1
     grep -E 'Tone [ABC]$' <<< "${title}" > /dev/null || {
         echo "/radio.opus: no song title, got '${title}'" >&2
+        docker exec "${MOCK}" wget -qO- "http://$(addon_ip "${ctr}"):8000/status-json.xsl" >&2
+        docker logs "${ctr}" 2>&1 | grep -iE 'relay|opus|ogg|EROR' | tail -n 30 >&2
         return 1
     }
 

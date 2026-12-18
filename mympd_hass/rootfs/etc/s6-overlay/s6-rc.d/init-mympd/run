@@ -19,8 +19,9 @@ readonly MEDIA_DIR=/media
 readonly ICECAST_DIR=/run/icecast
 readonly MPD_RUN_DIR=/run/mpd
 readonly ICECAST_PORT=8000
-# Local Icecast port for MPD only (see the Icecast configuration below)
-readonly ICECAST_MPD_PORT=8001
+# Local MPD stream ports: Icecast relays them (see the Icecast configuration)
+readonly MPD_MP3_PORT=8002
+readonly MPD_OPUS_PORT=8003
 readonly MPD_PORT=6600
 readonly MYMPD_PORT=8098
 
@@ -115,25 +116,22 @@ STATION_DESCRIPTION=$(optional station_description)
 STATION_GENRE=$(optional station_genre)
 MP3_BITRATE=$(bashio::config 'streams.mp3_bitrate' 128)
 
-# shout_output <name> <mount> <encoder> <bitrate setting> <format>
-shout_output() {
+# httpd_output <name> <port> <encoder> <bitrate setting> <format>
+# A local HTTP stream that Icecast relays. The song titles travel in the
+# stream itself (ICY metadata for MP3, Ogg comments for Opus).
+httpd_output() {
     cat << EOF
 audio_output {
-    type        "shout"
-    name        $(conf_string "${1}")
-    host        "127.0.0.1"
-    port        "${ICECAST_MPD_PORT}"
-    mount       $(conf_string "${2}")
-    user        "mpd"
-    password    $(conf_string "${SOURCE_PASSWORD}")
-    protocol    "icecast2"
-    encoder     "${3}"
+    type            "httpd"
+    name            $(conf_string "${1}")
+    bind_to_address "127.0.0.1"
+    port            "${2}"
+    encoder         "${3}"
     ${4}
-    format      "${5}"
-    always_on   "yes"
-    public      "no"
-    description $(conf_string "${STATION_DESCRIPTION}")
-    genre       $(conf_string "${STATION_GENRE}")
+    format          "${5}"
+    always_on       "yes"
+    tags            "yes"
+    max_clients     "4"
 }
 EOF
 }
@@ -159,11 +157,11 @@ zeroconf_enabled    "no"
 filesystem_charset  "UTF-8"
 
 EOF
-    shout_output "${STATION_NAME}" "/autodj.mp3" "lame" \
-        "bitrate     \"${MP3_BITRATE}\"" "44100:16:2"
+    httpd_output "${STATION_NAME}" "${MPD_MP3_PORT}" "lame" \
+        "bitrate         \"${MP3_BITRATE}\"" "44100:16:2"
     if bashio::config.true 'streams.opus'; then
-        shout_output "${STATION_NAME} (Opus)" "/radio.opus" "opus" \
-            "bitrate     \"$(($(bashio::config 'streams.opus_bitrate' 96) * 1000))\"" "48000:16:2"
+        httpd_output "${STATION_NAME} (Opus)" "${MPD_OPUS_PORT}" "opus" \
+            "bitrate         \"$(($(bashio::config 'streams.opus_bitrate' 96) * 1000))\"" "48000:16:2"
     fi
 } > "${MPD_RUN_DIR}/mpd.conf"
 
@@ -221,6 +219,31 @@ else
     MOUNT_PASSWORD=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
 fi
 MAX_LISTENERS=$(bashio::config 'max_listeners' 100)
+STREAM_INFO="<stream-name>$(xml_escape "${STATION_NAME}")</stream-name>
+        <stream-description>$(xml_escape "${STATION_DESCRIPTION}")</stream-description>
+        <genre>$(xml_escape "${STATION_GENRE}")</genre>"
+
+# relay <mount> <port>: Icecast takes the MPD stream from the local port and
+# reconnects by itself when MPD restarts
+relay() {
+    cat << EOF
+    <relay>
+        <local-mount>${1}</local-mount>
+        <on-demand>0</on-demand>
+        <upstream type="normal">
+            <server>127.0.0.1</server>
+            <port>${2}</port>
+            <mount>/</mount>
+            <relay-shoutcast-metadata>1</relay-shoutcast-metadata>
+        </upstream>
+    </relay>
+EOF
+}
+RELAYS=$(relay /autodj.mp3 "${MPD_MP3_PORT}")
+if bashio::config.true 'streams.opus'; then
+    RELAYS="${RELAYS}
+$(relay /radio.opus "${MPD_OPUS_PORT}")"
+fi
 cat > "${ICECAST_DIR}/icecast.xml" << EOF
 <icecast>
     <location>Home Assistant</location>
@@ -238,26 +261,9 @@ cat > "${ICECAST_DIR}/icecast.xml" << EOF
         <source-password>$(xml_escape "${SOURCE_PASSWORD}")</source-password>
         <admin-user>admin</admin-user>
         <admin-password>$(xml_escape "${ADMIN_PASSWORD}")</admin-password>
-        <!-- MPD streams with this user -->
-        <role type="static" name="mpd" allow-method="get,options,post,source,put"
-              deny-web="*" deny-admin="*" allow-admin="metadata">
-            <option name="username" value="mpd" />
-            <option name="password" value="$(xml_escape "${SOURCE_PASSWORD}")" />
-        </role>
     </authentication>
     <listen-socket>
         <port>${ICECAST_PORT}</port>
-    </listen-socket>
-    <!-- Local port for MPD. libshout sends the song titles to /admin/metadata
-         without a password first and does not retry with it, so here (and
-         only here) that request is allowed without a password. -->
-    <listen-socket>
-        <port>${ICECAST_MPD_PORT}</port>
-        <bind-address>127.0.0.1</bind-address>
-        <authentication>
-            <role type="anonymous" name="mpd-metadata" match-method="get"
-                  allow-method="get" deny-web="*" deny-admin="*" allow-admin="metadata" />
-        </authentication>
     </listen-socket>
     <http-headers>
         <header name="Access-Control-Allow-Origin" value="*" />
@@ -269,15 +275,19 @@ cat > "${ICECAST_DIR}/icecast.xml" << EOF
         <fallback-mount>/autodj.mp3</fallback-mount>
         <fallback-override>all</fallback-override>
         <max-listeners>${MAX_LISTENERS}</max-listeners>
-        <stream-name>$(xml_escape "${STATION_NAME}")</stream-name>
-        <stream-description>$(xml_escape "${STATION_DESCRIPTION}")</stream-description>
-        <genre>$(xml_escape "${STATION_GENRE}")</genre>
+        ${STREAM_INFO}
     </mount>
     <mount type="normal">
         <mount-name>/autodj.mp3</mount-name>
         <hidden>1</hidden>
+        ${STREAM_INFO}
     </mount>
-    <mount type="default">
+    <mount type="normal">
+        <mount-name>/radio.opus</mount-name>
+        <max-listeners>${MAX_LISTENERS}</max-listeners>
+        ${STREAM_INFO}
+    </mount>
+${RELAYS}    <mount type="default">
         <max-listeners>${MAX_LISTENERS}</max-listeners>
     </mount>
     <fileserve>1</fileserve>

@@ -58,7 +58,7 @@ backups.
 | `live` | `enabled` and `password` of the live DJ (see below). |
 | `mpd_password` | MPD password, for MPD clients and the Home Assistant MPD integration. |
 | `admin_password` | Icecast web admin password (user `admin`). |
-| `source_password` | Password MPD uses to stream to Icecast. |
+| `source_password` | Icecast password (user `source`) for extra sources on other mount points. The add-on itself does not need it. |
 | `max_listeners` | Maximum listeners per stream, default 100. |
 
 Passwords left empty are generated on the first start, kept in the add-on

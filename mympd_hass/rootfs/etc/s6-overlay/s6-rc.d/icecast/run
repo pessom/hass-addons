@@ -5,5 +5,13 @@
 # ==============================================================================
 set -e
 
+# Wait for the MPD stream that Icecast relays, so the relay connects at once
+for _ in $(seq 30); do
+    if (exec 3<> /dev/tcp/127.0.0.1/8002) 2> /dev/null; then
+        break
+    fi
+    sleep 1
+done
+
 bashio::log.info "Starting Icecast..."
 exec s6-setuidgid icecast icecast -c /run/icecast/icecast.xml

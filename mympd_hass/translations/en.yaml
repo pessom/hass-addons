@@ -44,7 +44,7 @@ configuration:
     description: Password of the admin user of the Icecast web interface. Leave empty to generate one (shown in the log).
   source_password:
     name: Icecast source password
-    description: Password used by MPD to stream to Icecast. Leave empty to generate one.
+    description: Icecast password (user source) for extra sources on other mount points; the add-on itself does not need it. Leave empty to generate one.
   max_listeners:
     name: Maximum listeners
     description: Maximum number of listeners per stream (default 100).

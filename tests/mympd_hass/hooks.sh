@@ -13,7 +13,13 @@ prepare() {
     docker run --rm -v "${WORK_DIR}/media:/media" "${MOCK_IMAGE}" python3 -c '
 import math, os, struct, wave
 
-def tone(path, freq, seconds=30, rate=44100):
+def info(key, value):
+    data = value.encode() + b"\0"
+    if len(data) % 2:
+        data += b"\0"
+    return key + struct.pack("<I", len(data)) + data
+
+def tone(path, freq, title, seconds=30, rate=44100):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with wave.open(path, "wb") as out:
         out.setnchannels(2)
@@ -24,13 +30,21 @@ def tone(path, freq, seconds=30, rate=44100):
             sample = int(8000 * math.sin(2 * math.pi * freq * i / rate))
             frames += struct.pack("<hh", sample, sample)
         out.writeframes(bytes(frames))
+    # Title and artist tags (RIFF LIST INFO chunk)
+    tags = b"INFO" + info(b"INAM", title) + info(b"IART", "Test Artist")
+    with open(path, "r+b") as out:
+        out.seek(0, 2)
+        out.write(b"LIST" + struct.pack("<I", len(tags)) + tags)
+        size = out.tell() - 8
+        out.seek(4)
+        out.write(struct.pack("<I", size))
 
 for name, freq in (("tone-a", 440), ("tone-b", 660), ("tone-c", 880)):
-    tone(f"/media/radio/music/{name}.wav", freq)
+    tone(f"/media/radio/music/{name}.wav", freq, f"Tone {name[-1].upper()}")
 '
 }
 
-adjust_options() { jq '.streams.opus = true | .log_level = "debug"'; }
+adjust_options() { jq '.streams.opus = true'; }
 
 addon_ip() {
     docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "${1}"
@@ -94,6 +108,23 @@ stream_has_audio() {
     }
 }
 
+# stream_title <ctr>: the song title in the ICY metadata of /radio.mp3
+stream_title() {
+    docker exec "${MOCK}" python3 -c '
+import re, sys, urllib.request
+request = urllib.request.Request(sys.argv[1], headers={"Icy-MetaData": "1"})
+with urllib.request.urlopen(request, timeout=10) as resp:
+    interval = int(resp.headers["icy-metaint"])
+    for _ in range(20):
+        resp.read(interval)
+        meta = resp.read(resp.read(1)[0] * 16).rstrip(b"\0").decode()
+        match = re.search(r"StreamTitle=\x27(.*?)\x27;", meta)
+        if match:
+            print(match.group(1))
+            break
+' "http://$(addon_ip "${1}"):8000/radio.mp3"
+}
+
 ready() {
     docker exec "${1}" /usr/local/bin/mympd-healthcheck \
         && docker exec "${1}" /usr/local/bin/mpc-lite status | grep -x 'state: play' > /dev/null
@@ -104,6 +135,7 @@ write_data() {
     local page
     local live_password
     local location
+    local title
     docker exec "${ctr}" cat /data/secrets/mpd_password > "${WORK_DIR}/mpd_password"
     docker exec "${ctr}" cat /data/secrets/admin_password > "${WORK_DIR}/admin_password"
     live_password=$(docker exec "${ctr}" cat /data/secrets/live_password)
@@ -114,14 +146,25 @@ write_data() {
         return 1
     }
 
-    # MPD sends the song titles to Icecast
-    if docker logs "${ctr}" 2>&1 | grep 'error setting shout metadata' > /dev/null; then
-        echo "MPD could not set the stream metadata:" >&2
-        docker logs "${ctr}" 2>&1 \
-            | grep -E 'admin_handle|metadata|shout|_handle_source|_handle_authed|processed|EROR|WARN|safe method|Received|reject|authenticat' \
-            | grep -vE 'processed: no match|role anonymous processed|fserve|Trying|CONFIG/' | head -n 100 >&2
+    # Listeners see the song titles in both streams
+    title=$(stream_title "${ctr}") || return 1
+    grep -E '^Test Artist - Tone [ABC]$' <<< "${title}" > /dev/null || {
+        echo "/radio.mp3: no song title, got '${title}'" >&2
+        docker logs "${ctr}" 2>&1 | grep -iE 'relay|EROR|WARN' | tail -n 30 >&2
         return 1
-    fi
+    }
+    title=$(docker exec "${MOCK}" python3 -c '
+import json, sys, urllib.request
+stats = json.load(urllib.request.urlopen(sys.argv[1], timeout=10))["icestats"]
+sources = stats.get("source", [])
+for source in sources if isinstance(sources, list) else [sources]:
+    if source.get("listenurl", "").endswith("/radio.opus"):
+        print(source.get("title", ""))
+' "http://$(addon_ip "${ctr}"):8000/status-json.xsl") || return 1
+    grep -E 'Tone [ABC]$' <<< "${title}" > /dev/null || {
+        echo "/radio.opus: no song title, got '${title}'" >&2
+        return 1
+    }
 
     # Listeners get the MPD stream through the public mount (fallback)
     stream_has_audio "${ctr}" /radio.mp3 || return 1

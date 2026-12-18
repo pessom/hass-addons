@@ -1,5 +1,10 @@
 <!-- https://developers.home-assistant.io/docs/add-ons/presentation#keeping-a-changelog -->
 
+## 25.1.1-ha4
+
+- Fix: errors in the log on every song ("error setting shout metadata", "legacy ... metadata update command") and no song titles in the Opus stream: MPD serves its streams locally over HTTP and Icecast relays them with the song titles inside the stream
+- `source_password` is no longer used by MPD: it is only needed for extra sources on other mount points
+
 ## 25.1.1-ha3
 
 - Fix: music on network storage (Settings → System → Storage) could not be read ("Permission denied"): MPD and myMPD now run as root, like the add-on itself

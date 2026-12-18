@@ -26,6 +26,7 @@ jobs:
         addon: &addons
           - clickhouse_hass
           - liquidsoap_hass
+          - mympd_hass
           - postfix_hass
           - rabbitmq_hass
           - rtlsdr_hass
@@ -87,8 +88,11 @@ jobs:
         arch:
           - amd64
         include:
-          # Liquidsoap and Icecast come from Debian packages per architecture
+          # Radio add-ons: audio packages differ per architecture
           - addon: liquidsoap_hass
+            arch: aarch64
+            runner: ubuntu-24.04-arm
+          - addon: mympd_hass
             arch: aarch64
             runner: ubuntu-24.04-arm
     steps:

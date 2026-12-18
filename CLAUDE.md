@@ -12,6 +12,7 @@ A Home Assistant add-on repository. Each subdirectory is a standalone add-on tha
 |---|---|---|
 | `clickhouse_hass` | ClickHouse DBMS for storing HA sensor/event history | amd64 only |
 | `liquidsoap_hass` | Internet radio: Liquidsoap automation + Icecast streaming | aarch64, amd64 |
+| `mympd_hass` | Internet radio with web UI: MPD + myMPD (ingress) + Icecast | aarch64, amd64 |
 | `postfix_hass` | Postfix SMTP server with TLS and SASL support | aarch64, amd64 |
 | `rabbitmq_hass` | RabbitMQ messaging broker | amd64 only |
 | `rtlsdr_hass` | RTL-SDR dongle exposed via rtl_tcp | amd64 only |

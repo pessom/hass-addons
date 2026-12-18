@@ -1,0 +1,10 @@
+#!/command/with-contenv bashio
+# shellcheck shell=bash
+# ==============================================================================
+# Start the MPD music player (Icecast relays its local HTTP streams)
+# ==============================================================================
+set -e
+
+bashio::log.info "Starting MPD..."
+# As root: network storage in /media is readable by root only
+exec mpd --no-daemon --stderr /run/mpd/mpd.conf

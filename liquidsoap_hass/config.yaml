@@ -1,5 +1,5 @@
 ---
-version: 2.4.7-ha2
+version: 2.4.7-ha3
 slug: liquidsoap_hass
 name: Liquidsoap
 description: >-

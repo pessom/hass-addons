@@ -69,6 +69,30 @@ Passwords and the API token are generated on first start (shown in the log) and 
 
 ---
 
+### myMPD
+
+Internet radio with a full web interface: MPD plays the music library, myMPD manages library, playlists, smart playlists, queue, jukebox and timers from the Home Assistant sidebar (ingress), and Icecast streams it. A live DJ takes over the public stream and the listeners return to the playlist automatically.
+
+**Supported architectures:** aarch64, amd64
+
+**Ports:**
+| Port | Protocol | Description |
+|------|----------|-------------|
+| 8100 | HTTP | Icecast: streams (`/radio.mp3`, optional `/radio.opus`), live DJ input (mount `/radio.mp3`), status page and web admin |
+| 6600 | TCP | MPD protocol (optional, disabled by default; Home Assistant reaches it without the port) |
+| 8099 | HTTP | myMPD without Home Assistant login (optional, disabled by default) |
+
+**Key configuration options:**
+- `music_folder` — music library: relative to `/media` (default `radio/music`) or an absolute path in `/media`, `/share` or the add-on config folder `/config`
+- `replaygain` — loudness from ReplayGain tags
+- `streams` — MP3 bitrate, optional Opus stream
+- `live` — live DJ on the public mount
+- `mpd_password` — for the Home Assistant MPD integration and MPD clients
+
+The library is scanned and playback starts (jukebox mode) on the first start. Database, playlists, queue and myMPD settings are kept in the add-on data. See [`mympd_hass/DOCS.md`](mympd_hass/DOCS.md).
+
+---
+
 ### Postfix
 
 Full-featured SMTP server with support for relay, TLS and SASL authentication.

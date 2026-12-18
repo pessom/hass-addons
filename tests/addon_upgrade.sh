@@ -83,7 +83,8 @@ cleanup() {
     stop_container
     docker network rm "${NETWORK}" > /dev/null 2>&1 || true
     # Files in the work dir are created by root inside the container
-    docker run --rm --entrypoint /bin/sh -v "${WORK_DIR}:/work" "${NEW_IMAGE}" \
+    # (with the mock image: the add-on image may have failed to build)
+    docker run --rm --entrypoint /bin/sh -v "${WORK_DIR}:/work" "${MOCK_IMAGE}" \
         -c 'rm -rf /work/*' > /dev/null 2>&1 || true
     rm -rf "${WORK_DIR}"
 }

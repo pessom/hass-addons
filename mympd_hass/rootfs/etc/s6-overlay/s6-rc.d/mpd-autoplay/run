@@ -1,0 +1,57 @@
+#!/command/with-contenv bashio
+# shellcheck shell=bash
+# ==============================================================================
+# Keep the station on air after a start: scan the library when the MPD
+# database is empty (first start), wait for the myMPD jukebox to fill the
+# queue and start playback if MPD is stopped. MPD itself restores a playing
+# queue from its state file.
+# ==============================================================================
+
+# mpd_value <key> <command>: value of a key in the answer of a command
+mpd_value() {
+    /usr/local/bin/mpc-lite "${2}" 2> /dev/null | sed -n "s/^${1}: //p" | head -n 1
+}
+
+for _ in $(seq 30); do
+    /usr/local/bin/mpc-lite ping > /dev/null 2>&1 && break
+    sleep 1
+done
+
+if [[ "$(mpd_value songs stats)" == "0" || -z "$(mpd_value songs stats)" ]]; then
+    bashio::log.info "Scanning the music library..."
+    /usr/local/bin/mpc-lite update > /dev/null 2>&1 || true
+    for _ in $(seq 120); do
+        [[ -z "$(mpd_value updating_db status)" ]] && break
+        sleep 1
+    done
+    bashio::log.info "Music library: $(mpd_value songs stats) songs"
+fi
+
+if [[ "$(mpd_value state status)" == "play" ]]; then
+    exit 0
+fi
+# queue_length: number of songs in the queue
+queue_length() {
+    local length
+    length=$(mpd_value playlistlength status)
+    echo "${length:-0}"
+}
+
+# The myMPD jukebox fills the queue; it needs a library larger than its
+# history, so a small library is queued as a whole and repeated instead
+for _ in $(seq 20); do
+    [[ "$(queue_length)" -gt 0 ]] && break
+    sleep 1
+done
+if [[ "$(queue_length)" -eq 0 && "$(mpd_value songs stats)" -gt 0 ]] 2> /dev/null; then
+    bashio::log.info "Queueing the whole library (the jukebox did not fill the queue)"
+    /usr/local/bin/mpc-lite 'add "/"' 'repeat 1' > /dev/null 2>&1 || true
+fi
+if [[ "$(queue_length)" -gt 0 ]]; then
+    if /usr/local/bin/mpc-lite play > /dev/null 2>&1; then
+        bashio::log.info "Playback started"
+    fi
+else
+    bashio::log.warning "The queue is empty: add music to the library and start playback in myMPD"
+fi
+exit 0

@@ -1,0 +1,36 @@
+#!/bin/bash
+# ==============================================================================
+# Minimal MPD client: sends the given commands (one per argument) to the local
+# MPD with the add-on password and prints the answers.
+# Usage: mpc-lite <command>...   e.g. mpc-lite status play
+# ==============================================================================
+set -euo pipefail
+
+exec 3<> /dev/tcp/127.0.0.1/6600
+read -r -t 5 greeting <&3
+[[ "${greeting}" == "OK MPD"* ]] || exit 1
+
+# send <command>: prints the answer lines, fails on an error
+send() {
+    local line
+    printf '%s\n' "${1}" >&3
+    while read -r -t 30 line <&3; do
+        case "${line}" in
+            OK) return 0 ;;
+            ACK*)
+                echo "${line}" >&2
+                return 1
+                ;;
+            *) echo "${line}" ;;
+        esac
+    done
+    return 1
+}
+
+if [[ -s /run/mpd/password ]]; then
+    send "password \"$(< /run/mpd/password)\"" > /dev/null
+fi
+for command in "$@"; do
+    send "${command}"
+done
+printf 'close\n' >&3

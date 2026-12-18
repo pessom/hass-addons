@@ -1,0 +1,10 @@
+#!/command/with-contenv bashio
+# shellcheck shell=bash
+# ==============================================================================
+# Start the myMPD web interface
+# ==============================================================================
+set -e
+
+bashio::log.info "Starting myMPD..."
+# As root, like MPD: myMPD reads covers and lyrics from the music library
+exec mympd --workdir /data/mympd --cachedir /data/mympd/cache

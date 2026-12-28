@@ -6,7 +6,7 @@ import pytest
 from sdrscan.config import ConfigError, load_jobs, parse_duration, parse_jobs
 from sdrscan.cron import Cron
 from sdrscan import rds
-from sdrscan.rds import Meter, RdsParser
+from sdrscan.rds import Meter, RdsParser, detect_codec
 from sdrscan.spectrum import find_stations, parse_rtl_power
 
 ROOT = Path(__file__).parents[2]
@@ -108,6 +108,45 @@ def test_parser_reports_only_changes_and_running_items():
     tags = [{"content-type": "item.title", "data": "Song"}]
     assert p.feed({"radiotext_plus": {"item_running": False, "tags": tags}}) == []
     assert p.feed({"radiotext_plus": {"item_running": True, "tags": tags}})[0].title == "Song"
+
+
+@pytest.mark.parametrize("codec, text", [
+    *(("cp1251", t) for t in (
+        "Анна", "Утро", "РАДИО 7", "Дорога домой", "НОВОСТИ", "Кино - Группа крови", "АЛЛА ПУГАЧЕВА", "Европа Плюс",
+        "Ёлка - Прованс", "Русское Радио", "Сплин - Выхода нет", "Земфира - Искала", "Погода на завтра: дождь")),
+    *(("cp1253", t) for t in (
+        "Ράδιο", "ΡΑΔΙΟ", "Ειδήσεις", "ΝΕΑ ΤΗΣ ΗΜΕΡΑΣ", "Καλημέρα Κύπρος", "ΚΥΠΡΟΣ", "Γιώργος Νταλάρας",
+        "Άννα Βίσση - Δώδεκα", "ΕΛΛΗΝΙΚΗ ΜΟΥΣΙΚΗ", "Χάρις Αλεξίου", "Μουσική για όλους", "Ο καιρός σήμερα")),
+])
+def test_detects_language(codec, text):
+    assert detect_codec(text.encode(codec)) == codec
+
+
+def test_western_text_is_left_to_redsea():
+    for data in (b"ANT1 RADIO 102,7", b"Beyonc\x82 - Halo", b"\xc1\xc2", b""):
+        assert detect_codec(data) is None
+
+
+def test_short_name_follows_the_language_of_the_text():
+    p = RdsParser()
+    text = "Καλημέρα Κύπρος!".encode("cp1253")
+    for i in range(0, 16, 4):
+        p.feed({"raw_data": f"7201 {0x2140 + i // 4:04X} {text[i:i + 2].hex()} {text[i + 2:i + 4].hex()}"})
+    event, = p.feed({"radiotext": "?" * 16})
+    assert event.text == "Καλημέρα Κύπρος!"
+    name = "ΑΡΤ".encode("cp1253").ljust(8)  # сам по себе неоднозначен
+    for i in range(4):
+        p.feed({"raw_data": f"7201 {0x0408 + i:04X} E0E0 {name[i * 2:i * 2 + 2].hex()}"})
+    assert p.feed({"ps": "???     "})[0].text == "ΑΡΤ"
+
+
+def test_fixed_charset():
+    for charset, expected in (("cp1253", "Ράδιο"), ("cp1251", "СЬдйп"), ("rds", "?????")):
+        p = RdsParser(charset)
+        data = "Ράδιο".encode("cp1253") + b"\r  "
+        for i in range(0, 8, 4):
+            p.feed({"raw_data": f"7201 {0x2140 + i // 4:04X} {data[i:i + 2].hex()} {data[i + 2:i + 4].hex()}"})
+        assert p.feed({"radiotext": "?????"})[0].text == expected
 
 
 def test_partial_name_and_text():

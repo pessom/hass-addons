@@ -57,8 +57,9 @@ counted from the first start.
   be the last step: `stations`, `mode: rotate`, `dwell` (default `20s`). A single
   station is received continuously.
 
-`rds` and `watch` accept `charset`: `auto`, `rds` or `cp1251`. Use `cp1251` if
-Cyrillic text looks like «Áîëüøå».
+`rds` and `watch` accept `charset`: `auto`, `rds`, `cp1251` or `cp1253`. `auto`
+detects Russian (cp1251) and Greek (cp1253) texts. If a short text is detected
+wrong, set `cp1251` or `cp1253`; `rds` is the standard RDS character table.
 
 ### Example: watch one station, survey the band every morning
 

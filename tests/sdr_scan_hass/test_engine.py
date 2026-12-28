@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 import sqlite3
 from contextlib import suppress
 
@@ -201,7 +202,10 @@ def test_web(tmp_path):
         async with TestClient(TestServer(create_web(app))) as c:
             page = await c.get("/")
             assert page.status == 200 and "script-src 'self'" in page.headers["Content-Security-Policy"]
-            assert (await c.get("/static/app.js")).status == 200
+            links = re.findall(r'"(static/[^"]+)"', await page.text())
+            assert len(links) == 2 and all(re.search(r"\?v=[0-9a-f]{12}$", link) for link in links)
+            for link in links:
+                assert (await c.get(f"/{link}")).status == 200
             assert (await c.get("/api/log")).status == 200
             assert (await c.post("/api/jobs/survey/start")).status == 403
             assert (await c.post("/api/jobs/survey/start", headers=header)).status == 200

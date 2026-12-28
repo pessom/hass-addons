@@ -10,6 +10,7 @@ from typing import Any
 import yaml
 
 from .cron import Cron
+from .rds import CHARSETS
 
 MIN_KHZ, MAX_KHZ = 64_000, 108_500
 STARTUP = "@startup"
@@ -111,8 +112,8 @@ def _stations(value: Any, allowed: tuple[str, ...]) -> str | tuple[int, ...]:
 
 
 def _charset(value: Any) -> str:
-    if value not in ("auto", "rds", "cp1251"):
-        raise ConfigError(f"charset: допустимо auto, rds или cp1251, получено {value!r}")
+    if value not in CHARSETS:
+        raise ConfigError(f"charset: допустимо {', '.join(CHARSETS)}, получено {value!r}")
     return value
 
 

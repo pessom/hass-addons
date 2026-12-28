@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 from aiohttp import web
@@ -11,6 +12,7 @@ from .app import App
 STATIC = Path(__file__).parent / "static"
 KINDS = {"text", "track", "name", "traffic", "program"}
 APP: web.AppKey[App] = web.AppKey("app", App)
+PAGE: web.AppKey[str] = web.AppKey("page", str)
 _HEADERS = {
     # Тексты приходят из эфира, поэтому страница не должна исполнять ничего постороннего.
     "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
@@ -30,8 +32,18 @@ def _integer(request: web.Request, key: str, default: int | None, low: int, high
     return int(text)
 
 
-async def index(_: web.Request) -> web.FileResponse:
-    return web.FileResponse(STATIC / "index.html")
+def _page() -> str:
+    """Страница с меткой содержимого в адресах файлов: после обновления браузер
+    не сможет взять старый скрипт из кэша."""
+    page = (STATIC / "index.html").read_text(encoding="utf-8")
+    for name in ("style.css", "app.js"):
+        mark = hashlib.sha256((STATIC / name).read_bytes()).hexdigest()[:12]
+        page = page.replace(f"static/{name}", f"static/{name}?v={mark}")
+    return page
+
+
+async def index(request: web.Request) -> web.Response:
+    return web.Response(text=request.app[PAGE], content_type="text/html")
 
 
 async def status(request: web.Request) -> web.Response:
@@ -101,6 +113,7 @@ def create_web(app: App, allow: frozenset[str] = frozenset()) -> web.Application
 
     server = web.Application(middlewares=[guard])
     server[APP] = app
+    server[PAGE] = _page()
     server.on_response_prepare.append(add_headers)
     server.router.add_get("/", index)
     server.router.add_get("/api/status", status)

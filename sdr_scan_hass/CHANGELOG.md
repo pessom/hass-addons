@@ -1,5 +1,10 @@
 <!-- https://developers.home-assistant.io/docs/add-ons/presentation#keeping-a-changelog -->
 
+## 0.1.0-ha3
+
+- Fix: after an update the browser could keep the old page script and show "Загрузка…" forever
+- Greek RDS texts sent in cp1253 are detected and decoded; `charset: cp1253` selects it for a job
+
 ## 0.1.0-ha2
 
 - Current activity on the page: job, step, station, time left, RDS reception quality and the name and text as they are being received

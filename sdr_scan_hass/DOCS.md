@@ -22,7 +22,7 @@ create entities in Home Assistant.
 | `log_level` | `debug`, `info`, `warning` or `error`. |
 | `receiver` | `wideband` (default) receives all stations within 2 MHz at once, `classic` one station at a time with `rtl_fm`. |
 | `device` | Index or serial number of the dongle, `0` for a single one. |
-| `gain` | `auto` or tuner gain in dB, e.g. `19.7`. If RDS reception is poor, try `20`, `30` and `40`. |
+| `gain` | `auto`, `best` or tuner gain in dB, e.g. `19.7`. `auto` is often poor in the `wideband` mode, use `best` or try `20`, `30` and `40`. |
 | `ppm` | Frequency correction, usually `0` for RTL-SDR Blog V4. |
 | `history_days` | How many days the history is kept. |
 
@@ -66,8 +66,15 @@ detects Russian (cp1251) and Greek (cp1253) texts. If a short text is detected
 wrong, set `cp1251` or `cp1253`; `rds` is the standard RDS character table.
 
 All steps accept `gain` (`auto` or 0-50 dB), which replaces the add-on option.
-To find the best value, survey the same stations several times and compare the
-quality in the log:
+`rds` and `watch` also accept:
+
+- `best`: before the first visit of a window, 20, 30 and 40 dB and one value in
+  between are tried for 8 seconds each. The one with most RDS data is used and
+  remembered for a week. A `scan` uses `auto` if `best` is set in the options.
+- `tune`: the same, but always measured again, e.g. after moving the antenna.
+
+To compare values yourself, survey the same stations several times and look at
+the quality in the log:
 
 ```yaml
   - name: gain_test
@@ -111,7 +118,7 @@ The page also shows the last 500 log lines since the add-on was started.
 `rtl_sdr` captures a 2.4 MHz window, `sdr-core` (Rust) separates and demodulates
 its stations, and [redsea](https://github.com/windytan/redsea) decodes their RDS.
 All stations of a window share one `gain`: a very strong station may make the
-weaker ones worse, in which case try a lower value.
+weaker ones worse, so use `gain: best`.
 
 ## Data
 

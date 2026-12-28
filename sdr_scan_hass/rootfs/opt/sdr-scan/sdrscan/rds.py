@@ -92,6 +92,10 @@ class Meter:
         blocks = str(group.get("raw_data") or "").split()
         self._received.append((time.monotonic(), sum("-" not in b for b in blocks)))
 
+    def blocks(self) -> int:
+        """Сколько блоков принято за последние секунды."""
+        return sum(n for _, n in self._received)
+
     def percent(self) -> int | None:
         """None, пока прошло слишком мало времени для оценки."""
         now = time.monotonic()
@@ -100,7 +104,7 @@ class Meter:
         span = min(now - self.started - self.WARMUP, self.WINDOW)
         if span < 1:
             return None
-        return min(100, round(100 * sum(n for _, n in self._received) / (span * self.BLOCKS_PER_SECOND)))
+        return min(100, round(100 * self.blocks() / (span * self.BLOCKS_PER_SECOND)))
 
 
 def decode_bytes(data: bytes, codec: str | None) -> str:
@@ -126,28 +130,36 @@ class _Buffer:
     # Столько раз сегменты должны пройти по кругу, чтобы хвост без терминатора считался пустым.
     CYCLES = 4
 
-    def __init__(self, size: int) -> None:
-        self.size = size
+    def __init__(self, size: int, whole: bool = False) -> None:
+        # whole: смена любого символа означает новую строку, и подтверждать нужно её всю.
+        # Иначе у станций, меняющих название на ходу, склеиваются куски разных названий.
+        self.size, self.whole = size, whole
         self.clear()
 
     def clear(self) -> None:
         self.latest: list[int | None] = [None] * self.size
         self.confirmed: list[int | None] = [None] * self.size
+        self.seen: list[int | None] = [None] * self.size  # в каком проходе символ принят последний раз
         self.position, self.cycles = -1, 0
 
     def put(self, position: int, word: int | None) -> None:
-        if position < self.position:
+        if position < self.position or (self.whole and position == self.position):
             self.cycles += 1
         self.position = position
         if word is None or position + 1 >= self.size:
             return
-        for index, byte in ((position, word >> 8), (position + 1, word & 0xFF)):
-            if self.latest[index] == byte:
+        cells = ((position, word >> 8), (position + 1, word & 0xFF))
+        if self.whole and any(self.latest[index] not in (None, byte) for index, byte in cells):
+            self.confirmed, self.seen = [None] * self.size, [None] * self.size
+        for index, byte in cells:
+            if self.latest[index] == byte and (self.seen[index] is not None or not self.whole):
                 self.confirmed[index] = byte
-            self.latest[index] = byte
+            self.latest[index], self.seen[index] = byte, self.cycles
 
     def content(self, confirmed: bool = True) -> bytes | None:
         """Строка целиком или None, если она ещё не собрана или как раз меняется."""
+        if self.whole and any(cycle is None or self.cycles - cycle > 1 for cycle in self.seen):
+            return None  # часть символов могла остаться от прежней строки
         cells = self.confirmed if confirmed else self.latest
         result = bytearray()
         for index, cell in enumerate(cells):
@@ -189,7 +201,7 @@ class RdsParser:
 
     def restart(self) -> None:
         """Вызывается при повторной настройке на станцию: недособранное неактуально."""
-        self._rt, self._ps = _Buffer(64), _Buffer(8)
+        self._rt, self._ps = _Buffer(64), _Buffer(8, whole=True)
         self._ab: int | None = None
         self._held: list[tuple[int, int | None]] = []
         self._text: bytes | None = None

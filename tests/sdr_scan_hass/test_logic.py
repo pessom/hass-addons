@@ -9,6 +9,7 @@ from sdrscan.cron import Cron
 from sdrscan import rds
 from sdrscan.rds import Meter, RdsParser, decode_bytes, detect_codec
 from sdrscan.receiver import raw_groups
+from sdrscan.store import Store
 from sdrscan.windows import SPAN_KHZ, choose_center, plan_windows
 from sdrscan.spectrum import find_stations, parse_rtl_power
 
@@ -180,6 +181,29 @@ def test_tags_are_taken_from_the_confirmed_text():
     assert all(e.kind != "track" for e in p.feed(group))
 
 
+def test_changing_name_is_never_mixed():
+    """Станция чередует названия, часть пакетов теряется."""
+    rnd = random.Random(5)
+    names = ["ACTIVE", "107,4", "102,5"]
+    parser, seen = RdsParser(), set()
+    for turn in range(400):
+        for _ in range(4):
+            for raw in raw_groups("2074", names[turn % 3], "", "cp1251"):
+                if raw.split()[1][0] == "0" and rnd.random() < 0.6:
+                    seen |= {e.text for e in parser.feed({"pi": "0x2074", "raw_data": raw}) if e.kind == "name"}
+    assert seen == set(names)
+
+
+def test_best_gain_is_remembered_for_similar_windows(monkeypatch):
+    store = Store(":memory:")
+    store.save_gain([102_300, 102_500, 103_400, 103_700], "30")
+    assert store.best_gain([102_300, 102_500, 102_900, 103_400, 103_700], 100) == "30"
+    assert store.best_gain([103_700], 100) is None
+    store.save_gain([102_300, 102_500, 103_400], "25")  # заменяет похожее окно
+    assert store.best_gain([102_300, 102_500, 103_400, 103_700], 100) == "25"
+    assert store.best_gain([102_300, 102_500, 103_400], 0) is None
+
+
 def test_windows_cover_every_station_once():
     rnd = random.Random(3)
     for _ in range(300):
@@ -200,6 +224,13 @@ def test_window_center_avoids_stations():
 def test_watch_mode():
     assert job("[{watch: {mode: parallel}}]").steps[0].parallel
     assert not job("[{watch: {}}]").steps[0].parallel
+
+
+@pytest.mark.parametrize("mode", ["best", "tune"])
+def test_measured_gain_option(mode):
+    assert job(f"[{{rds: {{stations: [101.2], gain: {mode}}}}}]").steps[0].gain == mode
+    with pytest.raises(ConfigError):
+        job(f"[{{scan: {{gain: {mode}}}}}]")
 
 
 def test_gain_option():

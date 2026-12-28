@@ -11,7 +11,7 @@ configuration:
     description: Index or serial number of the dongle, 0 for a single one.
   gain:
     name: Gain
-    description: "auto or tuner gain in dB, e.g. 19.7."
+    description: "auto, best (measured for every group of stations) or tuner gain in dB, e.g. 19.7."
   ppm:
     name: Frequency correction (ppm)
     description: Frequency correction of the dongle oscillator in parts per million.

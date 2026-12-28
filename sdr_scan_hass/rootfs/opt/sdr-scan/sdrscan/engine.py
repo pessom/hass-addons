@@ -20,6 +20,8 @@ log = logging.getLogger(__name__)
 REPEAT_SECONDS = 600.0  # тот же текст позже этого срока считается новым появлением
 WATCH_ATTEMPTS = 5
 QUALITY_SAVE_SECONDS = 10.0
+GAIN_MAX_AGE = 7 * 86400.0  # через неделю усиление подбирается заново
+GAIN_MIN_BLOCKS = 10  # меньше бывает и от шума
 KINDS = {"text": "текст", "track": "песня", "name": "название", "traffic": "трафик", "program": "тип программы"}
 
 
@@ -114,6 +116,7 @@ class Engine:
         self.queue: list[Run] = []
         self.current: Run | None = None
         self.retry_delay = 10.0
+        self.trial_seconds = 8.0
         self._wake = asyncio.Event()
 
     def active(self, name: str) -> Run | None:
@@ -238,6 +241,38 @@ class Engine:
             run.listening = None
             self._save_quality(run, stations)
 
+    async def _choose_gain(
+        self, run: Run, stations: list[Station], recorder: Recorder, gain: str | None, number: int, total: int
+    ) -> str | None:
+        """Для best и tune возвращает усиление, при котором станции окна вместе принимаются лучше всего."""
+        mode = gain or self.receiver.gain
+        if mode not in ("best", "tune"):
+            return gain
+        window = [station.khz for station in stations]
+        if mode == "best" and (known := self.store.best_gain(window, GAIN_MAX_AGE)):
+            return known
+        name, blocks = _window_name(window), {}
+
+        async def attempt(value: int) -> None:
+            run.detail = f"подбор усиления {name} ({number}/{total}): {value} дБ"
+            await self._listen(run, stations, recorder, str(value), number, total, self.trial_seconds)
+            blocks[value] = sum(station.meter.blocks() for station in stations)
+
+        # При равенстве побеждает первое, поэтому начинаем с середины.
+        for value in (30, 20, 40):
+            await attempt(value)
+        if max(blocks.values()) >= GAIN_MIN_BLOCKS:
+            best = max(blocks, key=blocks.__getitem__)
+            neighbour = max((v for v in blocks if abs(v - best) == 10), key=blocks.__getitem__)
+            await attempt((best + neighbour) // 2)
+            best = max(blocks, key=blocks.__getitem__)
+        else:
+            best = 30
+        log.info("%s: выбрано усиление %d дБ, принято блоков RDS: %s", name, best, ", ".join(
+            f"{value} дБ - {count}" for value, count in sorted(blocks.items())))
+        self.store.save_gain(window, str(best))
+        return str(best)
+
     def _save_quality(self, run: Run, stations: list[Station]) -> None:
         if run.job.save == "none":
             return
@@ -286,10 +321,11 @@ class Engine:
     async def _survey(self, run: Run, step: RdsStep, recorder: Recorder) -> None:
         windows = self.receiver.windows(self._resolve(run, step.stations))
         for number, window in enumerate(windows, 1):
-            run.detail = f"RDS {_window_name(window)} ({number}/{len(windows)}){_gain_note(step.gain)}"
-            log.info("%s: слушаю", run.detail)
             stations = [Station(khz, step.charset) for khz in window]
-            await self._listen(run, stations, recorder, step.gain, number, len(windows), step.dwell, step.skip_silent)
+            gain = await self._choose_gain(run, stations, recorder, step.gain, number, len(windows))
+            run.detail = f"RDS {_window_name(window)} ({number}/{len(windows)}){_gain_note(gain)}"
+            log.info("%s: слушаю", run.detail)
+            await self._listen(run, stations, recorder, gain, number, len(windows), step.dwell, step.skip_silent)
             silent = [s for s in stations if s.parser.pi is None]
             for station in stations:
                 if station not in silent:
@@ -319,15 +355,18 @@ class Engine:
         groups = [[Station(khz, step.charset) for khz in window] for window in windows]
         dwell = step.dwell if len(windows) > 1 else None  # одно окно слушаем непрерывно
         loop = asyncio.get_running_loop()
-        failures = 0
+        failures, gains = 0, {}
         log.info("слежение, окон: %d (%s)", len(windows), "; ".join(
             ", ".join(f"{khz / 1000:.1f}" for khz in window) for window in windows))
         while True:
             for number, stations in enumerate(groups, 1):
-                run.detail = f"слежение {_window_name(windows[number - 1])}{_gain_note(step.gain)}"
                 started = loop.time()
                 try:
-                    await self._listen(run, stations, recorder, step.gain, number, len(windows), dwell)
+                    if number not in gains:
+                        gains[number] = await self._choose_gain(run, stations, recorder, step.gain, number, len(windows))
+                    gain = gains[number]
+                    run.detail = f"слежение {_window_name(windows[number - 1])}{_gain_note(gain)}"
+                    await self._listen(run, stations, recorder, gain, number, len(windows), dwell)
                     failures = 0
                 except ReceiverError as e:
                     # Долгая успешная работа перед сбоем обнуляет счётчик.

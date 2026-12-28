@@ -22,6 +22,8 @@ jobs:
   - {name: other, steps: [{watch: {stations: [101.2]}}]}
   - {name: nosave, save: none, steps: [{scan: {}}, {rds: {dwell: 0.05s}}]}
   - {name: gains, steps: [{rds: {stations: [91.2], dwell: 0.05s, gain: 10}}, {rds: {stations: [91.2], dwell: 0.05s}}]}
+  - {name: best, steps: [{rds: {stations: [101.2, 102.0], dwell: 0.05s, gain: best}}]}
+  - {name: tune, steps: [{rds: {stations: [101.2, 102.0], dwell: 0.05s, gain: tune}}]}
   - {name: parallel, steps: [{watch: {stations: [101.2, 102.0, 103.0], mode: parallel}}]}
   - {name: too_wide, steps: [{watch: {stations: [91.2, 101.2], mode: parallel}}]}
   - {name: saved, steps: [{rds: {stations: saved, dwell: 0.05s}}]}
@@ -33,19 +35,24 @@ class Radio(SimulatedReceiver):
 
     def __init__(self):
         super().__init__(delay=0.005)
-        self.busy, self.visited, self.fail, self.gains = False, [], 0, set()
+        self.busy, self.visited, self.fail, self.gains = False, [], 0, []
+        self.shares = {}  # усиление: какую долю пакетов принимать
 
     async def rds(self, window, gain=None):
         assert not self.busy, "приёмник занят"
         self.busy = True
-        self.gains.add(gain)
+        self.gains.append(gain)
         try:
             self.visited += window
             if self.fail:
                 self.fail -= 1
                 raise ReceiverError("нет приёмника")
+            received = 0.0
             async for group in super().rds(window, gain):
-                yield group
+                received += self.shares.get(gain, 1.0)
+                if received >= 1:
+                    received -= 1
+                    yield group
         finally:
             await asyncio.sleep(0.005)
             self.busy = False
@@ -151,8 +158,33 @@ def test_gain_is_passed_to_the_receiver():
     async def body(engine, store, radio, jobs):
         engine.submit(jobs["gains"], "manual")
         await until(lambda: statuses(store)["gains"] == "done")
-        assert radio.gains == {"10", None}
+        assert radio.gains == ["10", None]
         assert store.stations()[0]["partial_name"] == "ROCK FM"
+    scenario(body)
+
+
+def test_best_gain_is_measured_once():
+    async def body(engine, store, radio, jobs):
+        engine.trial_seconds = 0.15
+        radio.shares = {"20": 0.05, "30": 0.5, "40": 0.2, "35": 1.0}
+
+        async def run(name):
+            radio.gains.clear()
+            engine.submit(jobs[name], "manual")
+            await until(lambda: engine.current)
+            await until(lambda: engine.current is None)
+            assert store.runs()[0]["status"] == "done"
+            return radio.gains
+        assert await run("best") == ["30", "20", "40", "35", "35"]
+        assert await run("best") == ["35"]
+        radio.shares = {"20": 1.0, "30": 0.3, "40": 0.05, "25": 0.5}
+        assert await run("tune") == ["30", "20", "40", "25", "20"]
+        assert await run("best") == ["20"]
+        radio.shares = {"20": 0, "30": 0, "40": 0}  # RDS нет нигде: без лишней пробы
+        assert await run("tune") == ["30", "20", "40", "30"]
+        radio.gain = "best"  # из настроек аддона
+        radio.shares = {"20": 0.05, "30": 1.0, "40": 0.3, "35": 0.6}
+        assert await run("gains") == ["10", "30", "20", "40", "35", "30"]
     scenario(body)
 
 
@@ -249,7 +281,7 @@ def test_web(tmp_path):
                 assert (await c.get(f"/api/messages?{query}")).status == 400, query
             path.write_text("jobs: [")
             assert (await c.post("/api/reload", headers=header)).status == 422
-            assert len(app.jobs) == 9  # прежние джобы сохранились
+            assert len(app.jobs) == 11  # прежние джобы сохранились
         async with TestClient(TestServer(create_web(app, frozenset({"172.30.32.2"})))) as c:
             assert (await c.get("/api/status")).status == 403
 

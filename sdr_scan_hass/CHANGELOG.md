@@ -1,5 +1,11 @@
 <!-- https://developers.home-assistant.io/docs/add-ons/presentation#keeping-a-changelog -->
 
+## 0.2.0-ha2
+
+- `gain: best`: the gain with the best RDS reception is measured for every window (about 40 seconds) and remembered for a week; `gain: tune` in a step measures it again
+- Fix: a station that changes its name on air no longer gets a name mixed from two different ones
+- Fix: switching between windows could take 3 seconds longer, with a false "sdr-core не завершился сам" warning
+
 ## 0.2.0-ha1
 
 - Wideband reception: all stations within 2 MHz are received at once by the new `sdr-core` program written in Rust, so a survey needs fewer retunes

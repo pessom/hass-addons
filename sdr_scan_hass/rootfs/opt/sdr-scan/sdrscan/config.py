@@ -121,9 +121,10 @@ def _charset(value: Any) -> str:
     return value
 
 
-def _gain(raw: dict[str, Any]) -> str | None:
+def _gain(raw: dict[str, Any], modes: tuple[str, ...] = ("auto", "best", "tune")) -> str | None:
+    """best: подобранное для окна усиление, tune: подобрать заново."""
     value = raw.get("gain")
-    if value is None or value == "auto":
+    if value is None or value in modes:
         return value
     return f"{_number(raw, 'gain', 0, 0, 50):g}"
 
@@ -147,7 +148,7 @@ def _parse_step(raw: Any) -> Step:
             step_khz=int(_number(p, "step_khz", 100, 50, 200)),
             threshold_db=float(_number(p, "threshold_db", 8, 1, 60)),
             integrate=integrate,
-            gain=_gain(p),
+            gain=_gain(p, ("auto",)),
         )
     if kind == "rds":
         p = _mapping(params, {"stations", "dwell", "skip_silent", "charset", "gain"}, "rds")

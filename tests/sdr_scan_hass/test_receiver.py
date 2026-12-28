@@ -174,12 +174,12 @@ def run_wideband(limit=20):
 
 
 def test_wideband_errors_name_the_cause(tool, monkeypatch):
-    monkeypatch.setattr(receiver, "STALL_SECONDS", 0.7)
     tool("redsea", FAKE_REDSEA)
     tool("sdr-core", FAKE_CORE)
     tool("rtl_sdr", "sys.exit('No supported devices found.')")
     with pytest.raises(ReceiverError, match="rtl_sdr: .*No supported devices"):
         run_wideband()
+    monkeypatch.setattr(receiver, "STALL_SECONDS", 0.7)
     tool("rtl_sdr", "sys.stdout.buffer.write(bytes(1000)); sys.stdout.flush(); time.sleep(60)")
     with pytest.raises(ReceiverError, match="нет данных от приёмника"):
         run_wideband()
@@ -197,3 +197,23 @@ def test_wideband_stops_every_process(tool, tmp_path):
         with pytest.raises(ProcessLookupError):
             os.kill(int((tmp_path / name).read_text()), 0)
     assert len(os.listdir("/dev/fd")) <= before
+
+
+def test_unread_output_does_not_delay_stopping(tool, caplog):
+    tool("flood", "while True: sys.stdout.buffer.write(bytes(65536))")
+
+    async def main():
+        process = await receiver._Process.start("flood")
+        await process.process.stdout.read(1)
+        await asyncio.sleep(0.5)  # буфер переполнен, чтение приостановлено
+        await asyncio.wait_for(process.stop(), 2)
+        assert process.process.returncode is not None
+
+    asyncio.run(main())
+    assert not caplog.records
+
+
+def test_automatic_gain_modes_are_not_passed_to_the_driver():
+    for mode in ("auto", "best", "tune"):
+        assert "-g" not in RtlReceiver("0", mode)._tuner(None)
+    assert RtlReceiver("0", "best")._tuner("30")[-2:] == ["-g", "30"]

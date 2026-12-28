@@ -22,7 +22,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--jobs", type=Path, default=Path("jobs.yaml"), help="файл с джобами")
     p.add_argument("--data", type=Path, default=Path("data"), help="папка для базы данных")
     p.add_argument("--device", default="0", help="номер или серийный номер приёмника")
-    p.add_argument("--gain", default="auto", help="auto или усиление в дБ")
+    p.add_argument("--gain", default="auto", help="auto, best (подбор для каждого окна) или усиление в дБ")
     p.add_argument("--ppm", type=int, default=0, help="поправка частоты")
     p.add_argument("--receiver", default="wideband", choices=["wideband", "classic"],
                    help="wideband: все станции окна сразу, classic: по одной через rtl_fm")

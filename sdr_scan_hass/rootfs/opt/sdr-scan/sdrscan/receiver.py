@@ -30,6 +30,8 @@ class ReceiverError(RuntimeError):
 
 
 class Receiver(Protocol):
+    gain: str  # усиление из настроек аддона
+
     async def spectrum(self, start_khz: int, end_khz: int, integrate: float, gain: str | None = None) -> Spectrum: ...
 
     def windows(self, stations: Sequence[int]) -> list[list[int]]:
@@ -74,20 +76,27 @@ class _Process:
         lines = [line for line in self.tail if _CAUSE.search(line)] or list(self.tail)
         return ReceiverError(f"{self.name}: {reason}. {' | '.join(lines[-4:])}".strip())
 
+    async def _finish(self) -> None:
+        """Ждёт завершения. asyncio сообщает о нём, только когда прочитан весь вывод."""
+        if self.process.stdout:
+            while await self.process.stdout.read(65536):
+                pass
+        await self.process.wait()
+
     async def stop(self) -> None:
         try:
             if self.process.returncode is None:
                 with suppress(ProcessLookupError):
                     self.process.terminate()
                 try:
-                    await asyncio.wait_for(self.process.wait(), 3)
+                    await asyncio.wait_for(self._finish(), 3)
                 except asyncio.TimeoutError:
                     log.warning("%s не завершился сам, останавливаю принудительно", self.name)
         finally:
             if self.process.returncode is None:
                 with suppress(ProcessLookupError):
                     self.process.kill()
-                await self.process.wait()
+                await self._finish()
             self._stderr.cancel()
             # Канал с недочитанными данными сам не закроется, и дескрипторы копились бы.
             self.process._transport.close()  # type: ignore[attr-defined]
@@ -103,7 +112,8 @@ class RtlReceiver:
         gain = gain or self.gain
         return [
             "-d", self.device,
-            *(["-g", gain] if gain != "auto" else []),
+            # best и tune подбирает движок, а для сканирования они означают auto
+            *(["-g", gain] if gain not in ("auto", "best", "tune") else []),
             *(["-p", str(self.ppm)] if self.ppm else []),
         ]
 
@@ -240,7 +250,7 @@ class SimulatedReceiver:
     }
 
     def __init__(self, delay: float = 0.3) -> None:
-        self.delay = delay
+        self.delay, self.gain = delay, "auto"
 
     async def spectrum(self, start_khz: int, end_khz: int, integrate: float, gain: str | None = None) -> Spectrum:
         await asyncio.sleep(self.delay)

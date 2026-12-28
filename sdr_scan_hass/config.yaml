@@ -1,5 +1,5 @@
 ---
-version: 0.2.0-ha1
+version: 0.2.0-ha2
 slug: sdr_scan_hass
 name: SDR Scan
 description: >-
@@ -29,6 +29,6 @@ schema:
   log_level: list(debug|info|warning|error)
   receiver: list(wideband|classic)
   device: str
-  gain: match(^(auto|[0-9]{1,2}([.][0-9])?)$)
+  gain: match(^(auto|best|[0-9]{1,2}([.][0-9])?)$)
   ppm: int(-200,200)
   history_days: int(1,3650)

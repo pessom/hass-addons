@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS stations (
 CREATE TABLE IF NOT EXISTS messages (
     id INTEGER PRIMARY KEY, ts REAL NOT NULL, run_id INTEGER, khz INTEGER NOT NULL,
     kind TEXT NOT NULL, text TEXT NOT NULL, artist TEXT, title TEXT, raw TEXT);
+CREATE TABLE IF NOT EXISTS gains (stations TEXT PRIMARY KEY, gain TEXT NOT NULL, ts REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS messages_khz ON messages (khz, id);
 CREATE INDEX IF NOT EXISTS messages_ts ON messages (ts);
 """
@@ -103,6 +104,21 @@ class Store:
     def update_partial(self, khz: int, name: str | None, text: str | None) -> None:
         """Обрывки, принятые вместо полных названия и текста."""
         self.db.execute("UPDATE stations SET partial_name=?, partial_text=? WHERE khz=?", (name, text, khz))
+
+    def _similar_gains(self, window: list[int]) -> list[dict[str, Any]]:
+        """Подборы для окон, где не меньше половины станций общие: сканирование находит их не одинаково."""
+        def similar(row: dict[str, Any]) -> bool:
+            known = {int(khz) for khz in row["stations"].split(",")}
+            return 2 * len(known & set(window)) >= len(known | set(window))
+        return [row for row in self._all("SELECT * FROM gains ORDER BY ts DESC") if similar(row)]
+
+    def best_gain(self, window: list[int], max_age: float) -> str | None:
+        return next((r["gain"] for r in self._similar_gains(window) if time.time() - r["ts"] < max_age), None)
+
+    def save_gain(self, window: list[int], gain: str) -> None:
+        for row in self._similar_gains(window):
+            self.db.execute("DELETE FROM gains WHERE stations=?", (row["stations"],))
+        self.db.execute("INSERT INTO gains VALUES (?,?,?)", (",".join(map(str, window)), gain, time.time()))
 
     def add_message(self, run_id: int, khz: int, event: Event) -> None:
         self.db.execute(

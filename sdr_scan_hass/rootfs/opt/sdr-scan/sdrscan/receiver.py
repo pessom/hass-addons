@@ -5,18 +5,21 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import random
 import re
 from collections import deque
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import suppress
 from typing import Any, Protocol
 
 from .rds import decode_bytes
 from .spectrum import Spectrum, parse_rtl_power
+from .windows import choose_center, plan_windows
 
 log = logging.getLogger(__name__)
 
+WIDE_RATE = 2_394_000  # частота захвата для sdr-core
 SAMPLE_RATE = "171k"  # родная частота redsea, без передискретизации
 STALL_SECONDS = 8.0
 _CAUSE = re.compile(r"no supported|fail|error|busy|denied|unable", re.IGNORECASE)
@@ -29,7 +32,13 @@ class ReceiverError(RuntimeError):
 class Receiver(Protocol):
     async def spectrum(self, start_khz: int, end_khz: int, integrate: float, gain: str | None = None) -> Spectrum: ...
 
-    def rds(self, khz: int, gain: str | None = None) -> AsyncIterator[dict[str, Any]]: ...
+    def windows(self, stations: Sequence[int]) -> list[list[int]]:
+        """Группы станций, которые можно принимать одновременно."""
+        ...
+
+    def rds(self, window: Sequence[int], gain: str | None = None) -> AsyncIterator[tuple[int, dict[str, Any]]]:
+        """Пакеты RDS вместе с частотой станции."""
+        ...
 
 
 class _Process:
@@ -41,11 +50,13 @@ class _Process:
         self._stderr = asyncio.create_task(self._read_stderr())
 
     @classmethod
-    async def start(cls, *args: str, stdin: int = asyncio.subprocess.DEVNULL) -> _Process:
+    async def start(
+        cls, *args: str, stdin: int = asyncio.subprocess.DEVNULL, stdout: int = asyncio.subprocess.PIPE
+    ) -> _Process:
         log.debug("запуск: %s", " ".join(args))
         try:
             process = await asyncio.create_subprocess_exec(
-                *args, stdin=stdin, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+                *args, stdin=stdin, stdout=stdout, stderr=asyncio.subprocess.PIPE
             )
         except OSError as e:
             raise ReceiverError(f"не удалось запустить {args[0]}: {e}") from None
@@ -83,6 +94,8 @@ class _Process:
 
 
 class RtlReceiver:
+    """Приём по одной станции через rtl_fm."""
+
     def __init__(self, device: str = "0", gain: str = "auto", ppm: int = 0) -> None:
         self.device, self.gain, self.ppm = device, gain, ppm
 
@@ -115,37 +128,48 @@ class RtlReceiver:
             await process.stop()
 
     @staticmethod
-    async def _pump(source: _Process, target: _Process) -> None:
-        """Передаёт сэмплы в redsea. Если приёмник выдернуть, rtl_fm не завершается,
-        а замолкает, поэтому следим за потоком сами. Функция завершается только ошибкой."""
+    async def _pump(source: _Process, target: _Process, tuner: _Process) -> None:
+        """Передаёт сэмплы в redsea. Если приёмник выдернуть, программы драйвера не завершаются,
+        а замолкают, поэтому следим за потоком сами. Функция завершается только ошибкой."""
         assert source.process.stdout and target.process.stdin
         while True:
             try:
                 chunk = await asyncio.wait_for(source.process.stdout.read(65536), STALL_SECONDS)
             except asyncio.TimeoutError:
-                raise await source.failure("нет данных от приёмника") from None
+                raise await tuner.failure("нет данных от приёмника") from None
             if not chunk:
-                raise await source.failure("неожиданно завершился")
+                raise await (tuner if tuner.tail or source is tuner else source).failure("неожиданно завершился")
             try:
                 target.process.stdin.write(chunk)
                 await target.process.stdin.drain()
             except (BrokenPipeError, ConnectionResetError):
                 raise await target.failure("неожиданно завершился") from None
 
-    async def rds(self, khz: int, gain: str | None = None) -> AsyncIterator[dict[str, Any]]:
+    def windows(self, stations: Sequence[int]) -> list[list[int]]:
+        return [[khz] for khz in stations]
+
+    async def _start_tuner(
+        self, window: Sequence[int], gain: str | None, started: list[_Process]
+    ) -> tuple[_Process, _Process]:
+        """Запускает приём. Возвращает источник MPX и программу, работающую с приёмником."""
+        tuner = await _Process.start(
+            "rtl_fm", "-M", "fm", "-l", "0", "-A", "std", "-s", SAMPLE_RATE, "-F", "9",
+            "-f", str(window[0] * 1000), *self._tuner(gain), "-",
+        )
+        started.append(tuner)
+        return tuner, tuner
+
+    async def rds(self, window: Sequence[int], gain: str | None = None) -> AsyncIterator[tuple[int, dict[str, Any]]]:
         started: list[_Process] = []
         tasks: list[asyncio.Task[Any]] = []
         try:
             decoder = await _Process.start(
-                "redsea", "-i", "mpx", "-r", SAMPLE_RATE, "--show-raw", stdin=asyncio.subprocess.PIPE
+                "redsea", "-i", "mpx", "-r", SAMPLE_RATE, "-c", str(len(window)), "--show-raw",
+                stdin=asyncio.subprocess.PIPE,
             )
             started.append(decoder)
-            tuner = await _Process.start(
-                "rtl_fm", "-M", "fm", "-l", "0", "-A", "std", "-s", SAMPLE_RATE, "-F", "9",
-                "-f", str(khz * 1000), *self._tuner(gain), "-",
-            )
-            started.append(tuner)
-            pump = asyncio.create_task(self._pump(tuner, decoder))
+            source, tuner = await self._start_tuner(window, gain, started)
+            pump = asyncio.create_task(self._pump(source, decoder, tuner))
             tasks.append(pump)
             assert decoder.process.stdout
             while True:
@@ -159,10 +183,10 @@ class RtlReceiver:
                     raise await decoder.failure("неожиданно завершился")
                 try:
                     group = json.loads(data)
-                except ValueError:
+                    khz = window[group.get("channel", 0)]
+                except (ValueError, AttributeError, IndexError, TypeError):
                     continue
-                if isinstance(group, dict):
-                    yield group
+                yield khz, group
         finally:
             for task in tasks:
                 task.cancel()
@@ -170,6 +194,32 @@ class RtlReceiver:
             # Сначала тюнер: следующий запуск возможен, только когда он отпустит USB.
             for process in reversed(started):
                 await process.stop()
+
+
+class WidebandReceiver(RtlReceiver):
+    """Одновременный приём всех станций окна: rtl_sdr захватывает полосу, sdr-core её разделяет."""
+
+    def windows(self, stations: Sequence[int]) -> list[list[int]]:
+        return plan_windows(stations)
+
+    async def _start_tuner(
+        self, window: Sequence[int], gain: str | None, started: list[_Process]
+    ) -> tuple[_Process, _Process]:
+        center = choose_center(window)
+        offsets = ",".join(str((khz - center) * 1000) for khz in window)
+        # Полный поток идёт между программами напрямую, минуя Python.
+        read_end, write_end = os.pipe()
+        try:
+            core = await _Process.start("sdr-core", f"--offsets={offsets}", stdin=read_end)
+            started.append(core)
+            tuner = await _Process.start(
+                "rtl_sdr", "-f", str(center * 1000), "-s", str(WIDE_RATE), *self._tuner(gain), "-", stdout=write_end
+            )
+            started.append(tuner)
+        finally:
+            os.close(read_end)
+            os.close(write_end)
+        return core, tuner
 
 
 def raw_groups(pi: str, name: str, text: str, codec: str = "cp1251") -> list[str]:
@@ -199,21 +249,30 @@ class SimulatedReceiver:
             for f in range(start_khz - 200, end_khz + 201, 25)
         ]
 
-    async def rds(self, khz: int, gain: str | None = None) -> AsyncIterator[dict[str, Any]]:
-        station = self.STATIONS.get(khz)
+    def windows(self, stations: Sequence[int]) -> list[list[int]]:
+        return plan_windows(stations)
+
+    async def rds(self, window: Sequence[int], gain: str | None = None) -> AsyncIterator[tuple[int, dict[str, Any]]]:
         turn = random.randrange(100)
         while True:
             await asyncio.sleep(self.delay)
-            if station is None:
-                continue
-            pi, name, program, songs = station
-            artist, title = songs[turn // 20 % len(songs)] if songs else ("", "")
-            text = f"{artist} - {title}" if songs else "Новости каждый час"
-            for raw in raw_groups(pi, name, text):
-                yield {"pi": f"0x{pi}", "raw_data": raw, "prog_type": program, "ta": False}
-            plain = {t: decode_bytes(t.encode("cp1251"), None) for t in (text, artist, title)}
-            yield {"pi": f"0x{pi}", "radiotext": plain[text], "radiotext_plus": {
-                "item_running": bool(songs), "item_toggle": 0, "tags": [
-                    {"content-type": "item.artist", "data": plain[artist]},
-                    {"content-type": "item.title", "data": plain[title]}]}}
+            for khz in window:
+                if khz in self.STATIONS:
+                    for group in self._groups(khz, turn):
+                        yield khz, group
             turn += 1
+
+    def _groups(self, khz: int, turn: int) -> list[dict[str, Any]]:
+        pi, name, program, songs = self.STATIONS[khz]
+        artist, title = songs[turn // 20 % len(songs)] if songs else ("", "")
+        text = f"{artist} - {title}" if songs else "Новости каждый час"
+        groups: list[dict[str, Any]] = [
+            {"pi": f"0x{pi}", "raw_data": raw, "prog_type": program, "ta": False}
+            for raw in raw_groups(pi, name, text)
+        ]
+        plain = {t: decode_bytes(t.encode("cp1251"), None) for t in (text, artist, title)}
+        groups.append({"pi": f"0x{pi}", "radiotext": plain[text], "radiotext_plus": {
+            "item_running": bool(songs), "item_toggle": 0, "tags": [
+                {"content-type": "item.artist", "data": plain[artist]},
+                {"content-type": "item.title", "data": plain[title]}]}})
+        return groups

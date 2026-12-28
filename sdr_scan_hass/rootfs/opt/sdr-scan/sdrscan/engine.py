@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Sequence
 from contextlib import aclosing
 from dataclasses import dataclass, field
 
@@ -26,19 +27,35 @@ def _gain_note(gain: str | None) -> str:
     return "" if gain is None else ", усиление авто" if gain == "auto" else f", усиление {gain} дБ"
 
 
+def _window_name(window: Sequence[int]) -> str:
+    if len(window) == 1:
+        return f"{window[0] / 1000:.1f} МГц"
+    return f"{window[0] / 1000:.1f}-{window[-1] / 1000:.1f} МГц, станций: {len(window)}"
+
+
 class JobError(RuntimeError):
     pass
 
 
+class Station:
+    """Приём одной станции: разбор RDS и качество."""
+
+    def __init__(self, khz: int, charset: str) -> None:
+        self.khz, self.parser, self.meter = khz, RdsParser(charset), Meter()
+        self.saved: tuple[str | None, ...] = ()
+
+    def restart(self) -> None:
+        self.parser.restart()
+        self.meter = Meter()
+
+
 @dataclass
 class Listening:
-    """Что происходит на текущей станции, для показа на странице."""
+    """Что принимается сейчас, для показа на странице."""
 
-    khz: int
+    stations: list[Station]
     number: int
     total: int
-    parser: RdsParser
-    meter: Meter
     until: float | None  # время Unix; None - слушаем без ограничения
 
 
@@ -208,99 +225,109 @@ class Engine:
             self.store.save_scan(step.start_khz, step.end_khz, found)
 
     async def _listen(
-        self, run: Run, khz: int, parser: RdsParser, recorder: Recorder,
-        dwell: float | None, skip_silent: float | None = None, number: int = 1, total: int = 1,
-        gain: str | None = None,
-    ) -> int | None:
-        """Слушает станцию dwell секунд и возвращает качество приёма в процентах.
-
-        Без RDS уходит раньше, через skip_silent.
-        """
-        meter = Meter()
-        run.listening = Listening(khz, number, total, parser, meter, time.time() + dwell if dwell else None)
+        self, run: Run, stations: list[Station], recorder: Recorder, gain: str | None, number: int, total: int,
+        dwell: float | None, skip_silent: float | None = None,
+    ) -> None:
+        """Слушает станции окна dwell секунд. Если RDS нет ни у одной, уходит через skip_silent."""
+        for station in stations:
+            station.restart()
+        run.listening = Listening(stations, number, total, time.time() + dwell if dwell else None)
         try:
-            await self._receive(run, khz, parser, recorder, meter, dwell, skip_silent, gain)
+            await self._receive(run, stations, recorder, gain, dwell, skip_silent)
         finally:
             run.listening = None
-            quality = self._save_quality(run, khz, meter)
-        if parser.pi and run.job.save != "none":
-            name, text = parser.partial()
-            self.store.update_partial(khz, name or None, text or None)
-        return quality
+            self._save_quality(run, stations)
 
-    def _save_quality(self, run: Run, khz: int, meter: Meter) -> int | None:
-        quality = meter.percent()
-        if quality is not None and run.job.save != "none":
-            self.store.update_quality(khz, quality)
-        return quality
+    def _save_quality(self, run: Run, stations: list[Station]) -> None:
+        if run.job.save == "none":
+            return
+        for station in stations:
+            if (quality := station.meter.percent()) is not None:
+                self.store.update_quality(station.khz, quality)
+            if station.parser.pi:
+                name, text = station.parser.partial()
+                self.store.update_partial(station.khz, name or None, text or None)
 
     async def _receive(
-        self, run: Run, khz: int, parser: RdsParser, recorder: Recorder, meter: Meter,
-        dwell: float | None, skip_silent: float | None, gain: str | None,
+        self, run: Run, stations: list[Station], recorder: Recorder, gain: str | None,
+        dwell: float | None, skip_silent: float | None,
     ) -> None:
         loop = asyncio.get_running_loop()
-        parser.restart()
+        by_khz = {station.khz: station for station in stations}
         end = loop.time() + dwell if dwell else None
         silent_end = loop.time() + skip_silent if skip_silent else None
-        known: tuple[str | None, ...] = ()
         next_save = loop.time() + QUALITY_SAVE_SECONDS
-        async with aclosing(self.receiver.rds(khz, gain)) as groups:
+        async with aclosing(self.receiver.rds(list(by_khz), gain)) as groups:
             while True:
                 limits = [t for t in (end, silent_end) if t is not None]
                 try:
                     async with asyncio.timeout_at(min(limits, default=None)) as limit:
-                        group = await anext(groups)
+                        khz, group = await anext(groups)
                 except TimeoutError:
                     if not limit.expired():
                         raise
                     return
                 silent_end = None
-                meter.feed(group)
+                station = by_khz[khz]
+                station.meter.feed(group)
                 if loop.time() >= next_save:
                     next_save = loop.time() + QUALITY_SAVE_SECONDS
-                    self._save_quality(run, khz, meter)
+                    self._save_quality(run, stations)
+                parser = station.parser
                 for event in parser.feed(group):
                     recorder.record(khz, event)
                 state = (parser.pi, parser.ps, parser.program)
-                if parser.pi and state != known and run.job.save != "none":
-                    known = state
+                if parser.pi and state != station.saved and run.job.save != "none":
+                    station.saved = state
                     self.store.update_station(khz, *state)
                 if end is not None and loop.time() >= end:
                     return
 
     async def _survey(self, run: Run, step: RdsStep, recorder: Recorder) -> None:
-        stations = self._resolve(run, step.stations)
-        for number, khz in enumerate(stations, 1):
-            run.detail = f"RDS {khz / 1000:.1f} МГц ({number}/{len(stations)}){_gain_note(step.gain)}"
-            parser = RdsParser(step.charset)
+        windows = self.receiver.windows(self._resolve(run, step.stations))
+        for number, window in enumerate(windows, 1):
+            run.detail = f"RDS {_window_name(window)} ({number}/{len(windows)}){_gain_note(step.gain)}"
             log.info("%s: слушаю", run.detail)
-            quality = await self._listen(
-                run, khz, parser, recorder, step.dwell, step.skip_silent, number, len(stations), step.gain
-            )
-            if parser.pi is None:
-                log.info("%.1f МГц: RDS не обнаружен%s", khz / 1000, f", качество {quality}%" if quality else "")
-                continue
-            if event := parser.unconfirmed_text():
-                recorder.record(khz, event)
-            name, text = parser.partial()
-            log.info(
-                "%.1f МГц: качество RDS %s%%, код %s, название: %s, текст: %s",
-                khz / 1000, "?" if quality is None else quality, parser.pi, parser.ps or name or "нет", text or "нет",
-            )
+            stations = [Station(khz, step.charset) for khz in window]
+            await self._listen(run, stations, recorder, step.gain, number, len(windows), step.dwell, step.skip_silent)
+            silent = [s for s in stations if s.parser.pi is None]
+            for station in stations:
+                if station not in silent:
+                    self._report(station, recorder)
+            if silent:
+                log.info("RDS не обнаружен: %s", ", ".join(
+                    f"{s.khz / 1000:.1f}" + (f" (качество {q}%)" if (q := s.meter.percent()) else "") for s in silent))
+
+    @staticmethod
+    def _report(station: Station, recorder: Recorder) -> None:
+        parser, quality = station.parser, station.meter.percent()
+        if event := parser.unconfirmed_text():
+            recorder.record(station.khz, event)
+        name, text = parser.partial()
+        log.info(
+            "%.1f МГц: качество RDS %s%%, код %s, название: %s, текст: %s",
+            station.khz / 1000, "?" if quality is None else quality, parser.pi, parser.ps or name or "нет", text or "нет",
+        )
 
     async def _watch(self, run: Run, step: WatchStep, recorder: Recorder) -> None:
-        stations = self._resolve(run, step.stations)
-        parsers = {khz: RdsParser(step.charset) for khz in stations}
-        dwell = step.dwell if len(stations) > 1 else None  # одну станцию слушаем непрерывно
+        windows = self.receiver.windows(self._resolve(run, step.stations))
+        if step.parallel and len(windows) > 1:
+            raise JobError(
+                f"mode: parallel - станции не помещаются в одно окно, нужно {len(windows)}: "
+                "оставьте станции в пределах 2 МГц или используйте mode: rotate"
+            )
+        groups = [[Station(khz, step.charset) for khz in window] for window in windows]
+        dwell = step.dwell if len(windows) > 1 else None  # одно окно слушаем непрерывно
         loop = asyncio.get_running_loop()
         failures = 0
-        log.info("слежение: %s МГц", ", ".join(f"{khz / 1000:.1f}" for khz in stations))
+        log.info("слежение, окон: %d (%s)", len(windows), "; ".join(
+            ", ".join(f"{khz / 1000:.1f}" for khz in window) for window in windows))
         while True:
-            for number, khz in enumerate(stations, 1):
-                run.detail = f"слежение {khz / 1000:.1f} МГц{_gain_note(step.gain)}"
+            for number, stations in enumerate(groups, 1):
+                run.detail = f"слежение {_window_name(windows[number - 1])}{_gain_note(step.gain)}"
                 started = loop.time()
                 try:
-                    await self._listen(run, khz, parsers[khz], recorder, dwell, None, number, len(stations), step.gain)
+                    await self._listen(run, stations, recorder, step.gain, number, len(windows), dwell)
                     failures = 0
                 except ReceiverError as e:
                     # Долгая успешная работа перед сбоем обнуляет счётчик.

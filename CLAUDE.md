@@ -98,7 +98,7 @@ docker build \
   ./<addon>
 ```
 
-`sdr_scan_hass` is an own Python application (`rootfs/opt/sdr-scan`); its unit tests run inside the built image, with the real redsea decoder: `tests/sdr_scan_hass/run.sh`.
+`sdr_scan_hass` is an own Python application (`rootfs/opt/sdr-scan`) with a wideband demodulator in Rust (`sdr-core`); its tests run inside the built image, with the real redsea decoder: `tests/sdr_scan_hass/run.sh`.
 
 ## Key conventions
 

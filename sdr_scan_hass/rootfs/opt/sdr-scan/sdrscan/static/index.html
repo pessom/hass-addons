@@ -13,14 +13,11 @@
 <section><h2>Сейчас</h2>
 <p id="now-title" aria-live="polite">Загрузка…</p>
 <div id="now" hidden>
-<progress id="now-progress" max="1" aria-label="Ход обхода станций"></progress>
-<dl>
-<dt>Качество RDS</dt><dd><meter id="now-quality" min="0" max="100" low="40" high="75" optimum="100"></meter> <span id="now-percent"></span></dd>
-<dt>Код станции</dt><dd id="now-pi"></dd>
-<dt>Тип</dt><dd id="now-program"></dd>
-<dt>Название</dt><dd id="now-name" class="mono"></dd>
-<dt>Текст</dt><dd id="now-text" class="mono"></dd>
-</dl></div></section>
+<progress id="now-progress" max="1" aria-label="Ход обхода"></progress>
+<div class="scroll"><table>
+<thead><tr><th>МГц</th><th>Качество RDS</th><th>Код</th><th>Тип</th><th>Название</th><th>Текст</th></tr></thead>
+<tbody id="now-stations"></tbody></table></div>
+</div></section>
 <section><h2>Джобы</h2><div class="scroll"><table>
 <thead><tr><th>Имя</th><th>Расписание</th><th>Следующий запуск</th><th>Состояние</th><th></th></tr></thead>
 <tbody id="jobs"></tbody></table></div></section>

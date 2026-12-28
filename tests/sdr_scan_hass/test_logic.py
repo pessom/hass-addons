@@ -9,6 +9,7 @@ from sdrscan.cron import Cron
 from sdrscan import rds
 from sdrscan.rds import Meter, RdsParser, decode_bytes, detect_codec
 from sdrscan.receiver import raw_groups
+from sdrscan.windows import SPAN_KHZ, choose_center, plan_windows
 from sdrscan.spectrum import find_stations, parse_rtl_power
 
 ROOT = Path(__file__).parents[2]
@@ -40,7 +41,7 @@ def test_bad_duration(value):
     ("[{scan: {from: 108, to: 87.5}}]", ""),
     ("[{scan: {from: 433.9}}]", ""),
     ("[{watch: {stations: [101.2]}}, scan]", ""),
-    ("[{watch: {mode: parallel}}]", ""),
+    ("[{watch: {mode: random}}]", ""),
     ("[{scan: {speed: 1}}]", ""),
     ("[jump]", ""),
     ("[]", ""),
@@ -177,6 +178,28 @@ def test_tags_are_taken_from_the_confirmed_text():
     group["radiotext_plus"]["item_running"] = True
     group["radiotext"] = "Something else now"  # следующий текст ещё не подтверждён
     assert all(e.kind != "track" for e in p.feed(group))
+
+
+def test_windows_cover_every_station_once():
+    rnd = random.Random(3)
+    for _ in range(300):
+        stations = rnd.sample(range(87_500, 108_001, 100), rnd.randint(1, 60))
+        windows = plan_windows(stations)
+        assert sorted(stations) == [khz for window in windows for khz in window]
+        for window in windows:
+            center = choose_center(window)
+            assert len(window) <= 12 and all(abs(khz - center) <= SPAN_KHZ // 2 for khz in window)
+
+
+def test_window_center_avoids_stations():
+    assert plan_windows([103_700, 102_300, 102_500, 103_400, 95_000]) == [[95_000], [102_300, 102_500, 103_400, 103_700]]
+    for window in ([103_700], [102_300, 102_500, 103_400, 103_700], [96_100, 96_400, 97_600]):
+        assert min(abs(khz - choose_center(window)) for khz in window) >= 250
+
+
+def test_watch_mode():
+    assert job("[{watch: {mode: parallel}}]").steps[0].parallel
+    assert not job("[{watch: {}}]").steps[0].parallel
 
 
 def test_gain_option():

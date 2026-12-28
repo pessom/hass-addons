@@ -24,9 +24,7 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); o
 .mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; }
 #now-title { margin: 0; }
 progress { width: 100%; margin: 10px 0; accent-color: var(--accent); }
-dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
-dt { color: var(--muted); }
-dd { margin: 0; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+td.mono { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 9ch; }
 #log { max-height: 320px; overflow: auto; }
 #log div { white-space: pre-wrap; overflow-wrap: anywhere; }
 #more { margin-top: 10px; }

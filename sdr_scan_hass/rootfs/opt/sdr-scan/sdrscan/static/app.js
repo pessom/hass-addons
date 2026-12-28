@@ -42,18 +42,22 @@ function renderNow(status) {
     return;
   }
   const parts = [c.job, `шаг ${c.step} из ${c.steps}`, c.detail, `идёт ${duration(Math.max(0, Date.now() / 1000 - c.started))}`];
-  if (l && l.left !== null) parts.push(`на станции ещё ${duration(l.left)}`);
+  if (l && l.left !== null) parts.push(`${l.stations.length > 1 ? "в окне" : "на станции"} ещё ${duration(l.left)}`);
   if (c.left !== null) parts.push(`до конца ${duration(c.left)}`);
   $("now-title").textContent = parts.filter(Boolean).join(" · ");
   if (!l) return;
   $("now-progress").hidden = l.total < 2;
   $("now-progress").value = l.number / l.total;
-  $("now-quality").value = l.quality ?? 0;
-  $("now-percent").textContent = l.quality === null ? "измеряется" : l.pi ? percent(l.quality) : `${percent(l.quality)}, RDS пока не найден`;
-  $("now-pi").textContent = l.pi || "—";
-  $("now-program").textContent = l.program || "—";
-  $("now-name").textContent = l.name || "—";
-  $("now-text").textContent = l.text || "—";
+  fill("now-stations", l.stations.map((s) => [
+    cell(mhz(s.khz), "num"), cell(qualityBar(s.quality), "num"), cell(s.pi, "num"), cell(s.program),
+    cell(s.name || null, "mono"), cell(s.text || null, "mono"),
+  ]), "");
+}
+function qualityBar(quality) {
+  const box = document.createElement("span"), bar = document.createElement("meter");
+  Object.assign(bar, { min: 0, max: 100, low: 40, high: 75, optimum: 100, value: quality ?? 0 });
+  box.append(bar, ` ${quality === null ? "измеряется" : `${quality}%`}`);
+  return box;
 }
 let lastLog = 0;
 function renderLog(records) {

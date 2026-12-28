@@ -45,6 +45,7 @@ class WatchStep:
     dwell: float = 20.0
     charset: str = "auto"
     gain: str | None = None
+    parallel: bool = False  # True: все станции обязаны поместиться в одно окно
 
 
 Step = ScanStep | RdsStep | WatchStep
@@ -159,13 +160,15 @@ def _parse_step(raw: Any) -> Step:
         )
     if kind == "watch":
         p = _mapping(params, {"stations", "mode", "dwell", "charset", "gain"}, "watch")
-        if p.get("mode", "rotate") != "rotate":
-            raise ConfigError("watch: пока поддерживается только mode: rotate")
+        mode = p.get("mode", "rotate")
+        if mode not in ("rotate", "parallel"):
+            raise ConfigError(f"watch: mode может быть rotate или parallel, получено {mode!r}")
         return WatchStep(
             _stations(p.get("stations", "saved"), ("found", "saved")),
             parse_duration(p.get("dwell", 20)),
             _charset(p.get("charset", "auto")),
             _gain(p),
+            mode == "parallel",
         )
     raise ConfigError(f"неизвестный шаг: {kind!r}")
 

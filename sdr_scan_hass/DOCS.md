@@ -20,6 +20,7 @@ create entities in Home Assistant.
 | Option | Description |
 |---|---|
 | `log_level` | `debug`, `info`, `warning` or `error`. |
+| `receiver` | `wideband` (default) receives all stations within 2 MHz at once, `classic` one station at a time with `rtl_fm`. |
 | `device` | Index or serial number of the dongle, `0` for a single one. |
 | `gain` | `auto` or tuner gain in dB, e.g. `19.7`. If RDS reception is poor, try `20`, `30` and `40`. |
 | `ppm` | Frequency correction, usually `0` for RTL-SDR Blog V4. |
@@ -50,12 +51,15 @@ counted from the first start.
 - `scan` finds stations: `from`, `to` (MHz), `step_khz` (default 100),
   `threshold_db` (default 8, lower finds weaker stations and more false ones),
   `integrate` (default `5s`).
-- `rds` visits stations once: `stations` is `found` (by this job), `saved` (last
-  scan) or a list of frequencies; `dwell` (default `30s`); `skip_silent` (default
-  `10s`, leave a station without RDS early).
+- `rds` visits stations once, all stations of a 2 MHz window together:
+  `stations` is `found` (by this job), `saved` (last scan) or a list of
+  frequencies; `dwell` (default `30s`); `skip_silent` (default `10s`, leave a
+  window without any RDS early).
 - `watch` keeps listening until `duration` ends or the job is stopped, and must
-  be the last step: `stations`, `mode: rotate`, `dwell` (default `20s`). A single
-  station is received continuously.
+  be the last step: `stations`, `mode`, `dwell` (default `20s`). Stations within
+  2 MHz are received continuously. If they need several windows, `mode: rotate`
+  (default) switches between the windows every `dwell`, and `mode: parallel`
+  stops the job with an error.
 
 `rds` and `watch` accept `charset`: `auto`, `rds`, `cp1251` or `cp1253`. `auto`
 detects Russian (cp1251) and Greek (cp1253) texts. If a short text is detected
@@ -101,6 +105,13 @@ on the page. Move the antenna or change `gain` and
 compare the numbers.
 
 The page also shows the last 500 log lines since the add-on was started.
+
+## How it works
+
+`rtl_sdr` captures a 2.4 MHz window, `sdr-core` (Rust) separates and demodulates
+its stations, and [redsea](https://github.com/windytan/redsea) decodes their RDS.
+All stations of a window share one `gain`: a very strong station may make the
+weaker ones worse, in which case try a lower value.
 
 ## Data
 

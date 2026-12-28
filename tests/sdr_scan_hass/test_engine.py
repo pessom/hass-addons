@@ -22,6 +22,8 @@ jobs:
   - {name: other, steps: [{watch: {stations: [101.2]}}]}
   - {name: nosave, save: none, steps: [{scan: {}}, {rds: {dwell: 0.05s}}]}
   - {name: gains, steps: [{rds: {stations: [91.2], dwell: 0.05s, gain: 10}}, {rds: {stations: [91.2], dwell: 0.05s}}]}
+  - {name: parallel, steps: [{watch: {stations: [101.2, 102.0, 103.0], mode: parallel}}]}
+  - {name: too_wide, steps: [{watch: {stations: [91.2, 101.2], mode: parallel}}]}
   - {name: saved, steps: [{rds: {stations: saved, dwell: 0.05s}}]}
 """
 
@@ -33,16 +35,16 @@ class Radio(SimulatedReceiver):
         super().__init__(delay=0.005)
         self.busy, self.visited, self.fail, self.gains = False, [], 0, set()
 
-    async def rds(self, khz, gain=None):
+    async def rds(self, window, gain=None):
         assert not self.busy, "приёмник занят"
         self.busy = True
         self.gains.add(gain)
         try:
-            self.visited.append(khz)
+            self.visited += window
             if self.fail:
                 self.fail -= 1
                 raise ReceiverError("нет приёмника")
-            async for group in super().rds(khz, gain):
+            async for group in super().rds(window, gain):
                 yield group
         finally:
             await asyncio.sleep(0.005)
@@ -132,6 +134,19 @@ def test_failures():
     scenario(body)
 
 
+def test_parallel_watch():
+    async def body(engine, store, radio, jobs):
+        engine.submit(jobs["parallel"], "manual")
+        await until(lambda: engine.current and engine.current.listening and store.messages(kinds=["track"]))
+        assert [s.khz for s in engine.current.listening.stations] == [101_200, 102_000, 103_000]
+        assert radio.visited == [101_200, 102_000, 103_000]  # одно окно без переключений
+        engine.stop("parallel")
+        engine.submit(jobs["too_wide"], "manual")
+        await until(lambda: statuses(store).get("too_wide") == "failed")
+        assert "не помещаются" in store.runs()[0]["error"]
+    scenario(body)
+
+
 def test_gain_is_passed_to_the_receiver():
     async def body(engine, store, radio, jobs):
         engine.submit(jobs["gains"], "manual")
@@ -192,10 +207,10 @@ def test_current_activity_and_log(tmp_path):
         try:
             assert app.current() is None
             engine.submit(jobs["watch"], "manual")
-            await until(lambda: (c := app.current()) and c["listening"] and c["listening"]["pi"])
+            await until(lambda: (c := app.current()) and c["listening"] and c["listening"]["stations"][0]["pi"])
             now = app.current()
             assert (now["job"], now["step"], now["steps"], now["listening"]["total"]) == ("watch", 1, 1, 2)
-            assert now["listening"]["left"] <= 0.05 and now["listening"]["quality"] is None
+            assert now["listening"]["left"] <= 0.05 and now["listening"]["stations"][0]["quality"] is None
             await until(lambda: any("песня" in r["text"] for r in app.log_buffer.records))
             engine.stop("watch")
             await until(lambda: engine.current is None)
@@ -234,7 +249,7 @@ def test_web(tmp_path):
                 assert (await c.get(f"/api/messages?{query}")).status == 400, query
             path.write_text("jobs: [")
             assert (await c.post("/api/reload", headers=header)).status == 422
-            assert len(app.jobs) == 7  # прежние джобы сохранились
+            assert len(app.jobs) == 9  # прежние джобы сохранились
         async with TestClient(TestServer(create_web(app, frozenset({"172.30.32.2"})))) as c:
             assert (await c.get("/api/status")).status == 403
 

@@ -1,5 +1,12 @@
 <!-- https://developers.home-assistant.io/docs/add-ons/presentation#keeping-a-changelog -->
 
+## 0.2.0-ha1
+
+- Wideband reception: all stations within 2 MHz are received at once by the new `sdr-core` program written in Rust, so a survey needs fewer retunes
+- `mode: parallel` in the `watch` step: all stations must fit in one window and are received without gaps; `rotate` switches between windows
+- The page shows every station that is being received
+- `receiver: classic` returns to one station at a time
+
 ## 0.1.0-ha4
 
 - Names and texts are accepted when every character was received twice in a row, programme type and traffic announcements when repeated three times: no more false data on a weak signal

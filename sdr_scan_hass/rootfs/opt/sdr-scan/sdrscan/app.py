@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import STARTUP, ConfigError, Job, load_jobs
-from .engine import Engine
+from .engine import Engine, Station
 from .store import Store
 
 log = logging.getLogger(__name__)
@@ -78,6 +78,15 @@ class App:
                 self.store.purge(self.history_days)
             minute = current
 
+    @staticmethod
+    def _live(station: Station) -> dict[str, Any]:
+        parser = station.parser
+        name, text = parser.partial()
+        return {
+            "khz": station.khz, "quality": station.meter.percent(), "pi": parser.pi,
+            "name": parser.ps or name, "program": parser.program, "text": text,
+        }
+
     def current(self) -> dict[str, Any] | None:
         """Что делает работающая джоба прямо сейчас."""
         run = self.engine.current
@@ -89,12 +98,10 @@ class App:
             "left": None if run.deadline is None else max(0, run.deadline - asyncio.get_running_loop().time()),
         }
         if now := run.listening:
-            name, text = now.parser.partial()
             result["listening"] = {
-                "khz": now.khz, "number": now.number, "total": now.total,
+                "number": now.number, "total": now.total,
                 "left": None if now.until is None else max(0, now.until - time.time()),
-                "quality": now.meter.percent(), "pi": now.parser.pi,
-                "name": now.parser.ps or name, "program": now.parser.program, "text": text,
+                "stations": [self._live(station) for station in now.stations],
             }
         return result
 

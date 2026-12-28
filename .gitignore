@@ -79,3 +79,6 @@ fabric.properties
 
 ### Python
 __pycache__/
+
+### Rust
+/sdr_scan_hass/sdr-core/target/

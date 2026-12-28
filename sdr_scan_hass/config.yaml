@@ -1,5 +1,5 @@
 ---
-version: 0.1.0-ha4
+version: 0.2.0-ha1
 slug: sdr_scan_hass
 name: SDR Scan
 description: >-
@@ -20,12 +20,14 @@ map:
   - addon_config:rw
 options:
   log_level: info
+  receiver: wideband
   device: "0"
   gain: auto
   ppm: 0
   history_days: 180
 schema:
   log_level: list(debug|info|warning|error)
+  receiver: list(wideband|classic)
   device: str
   gain: match(^(auto|[0-9]{1,2}([.][0-9])?)$)
   ppm: int(-200,200)

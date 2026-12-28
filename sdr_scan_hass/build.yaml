@@ -1,0 +1,6 @@
+---
+# https://github.com/orgs/home-assistant/packages?tab=packages&q=base-debian
+# Debian trixie provides the liquid-dsp version needed by the redsea RDS decoder.
+build_from:
+  aarch64: ghcr.io/home-assistant/aarch64-base-debian:trixie
+  amd64: ghcr.io/home-assistant/amd64-base-debian:trixie

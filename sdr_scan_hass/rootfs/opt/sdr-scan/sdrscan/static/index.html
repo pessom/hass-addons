@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SDR Scan</title>
+<link rel="stylesheet" href="static/style.css">
+</head>
+<body>
+<header><h1>SDR Scan</h1><button id="reload" type="button">Перечитать jobs.yaml</button></header>
+<p id="error" role="alert" hidden></p>
+<main>
+<section><h2>Джобы</h2><div class="scroll"><table>
+<thead><tr><th>Имя</th><th>Расписание</th><th>Следующий запуск</th><th>Состояние</th><th></th></tr></thead>
+<tbody id="jobs"></tbody></table></div></section>
+<section><h2>Станции</h2><div class="scroll"><table>
+<thead><tr><th>МГц</th><th>Название</th><th>Тип</th><th>Уровень</th><th>Последний текст</th><th>Принята</th></tr></thead>
+<tbody id="stations"></tbody></table></div></section>
+<section><h2>История</h2>
+<div class="filters">
+<label>Станция <select id="khz"><option value="">все</option></select></label>
+<label>Что показать <select id="kinds">
+<option value="track,text">песни и тексты</option><option value="track">только песни</option>
+<option value="traffic,program">трафик и тип программы</option><option value="name">смена названия</option>
+<option value="">всё</option></select></label>
+</div>
+<div class="scroll"><table>
+<thead><tr><th>Время</th><th>Станция</th><th>Вид</th><th>Текст</th></tr></thead>
+<tbody id="messages"></tbody></table></div>
+<button id="more" type="button" hidden>Показать ещё</button></section>
+<section><h2>Запуски</h2><div class="scroll"><table>
+<thead><tr><th>Джоба</th><th>Причина</th><th>Начало</th><th>Конец</th><th>Результат</th></tr></thead>
+<tbody id="runs"></tbody></table></div></section>
+</main>
+<script src="static/app.js"></script>
+</body>
+</html>

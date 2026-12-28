@@ -152,6 +152,22 @@ Connect your SDR client to `<home-assistant-ip>:1234`.
 
 ---
 
+### SDR Scan
+
+Job scheduler for an RTL-SDR dongle (including RTL-SDR Blog V4): scans the FM band, tunes to the stations it finds and stores their RDS data — station name, radio text, artist and title. Jobs are described in a YAML file, results are shown in the Home Assistant sidebar (ingress).
+
+**Supported architectures:** aarch64, amd64
+
+**Key configuration options:**
+- `device` — device index or serial number
+- `gain` — tuner gain in dB or `auto`
+- `ppm` — frequency correction in PPM
+- `history_days` — how long the history is kept
+
+Jobs are kept in `jobs.yaml` in the add-on config folder. The dongle can be used by one program at a time: stop RTL-SDR TCP Server first. See [`sdr_scan_hass/DOCS.md`](sdr_scan_hass/DOCS.md).
+
+---
+
 ## License
 
 MIT License

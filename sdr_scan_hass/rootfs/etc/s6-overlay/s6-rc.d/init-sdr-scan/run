@@ -1,0 +1,14 @@
+#!/command/with-contenv bashio
+# shellcheck shell=bash
+# ==============================================================================
+# Init sdr-scan - create the data folder and the default jobs on first start
+# ==============================================================================
+
+set -e
+
+mkdir -p /data/sdr-scan
+
+if [[ ! -f /config/jobs.yaml ]]; then
+    bashio::log.info "Creating the default jobs.yaml in the add-on config folder..."
+    cp /etc/sdr-scan/jobs.yaml /config/jobs.yaml
+fi

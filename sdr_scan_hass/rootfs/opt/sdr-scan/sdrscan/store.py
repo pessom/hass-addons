@@ -1,0 +1,121 @@
+"""История в SQLite. Запросы короткие, поэтому выполняются прямо в цикле событий."""
+
+from __future__ import annotations
+
+import sqlite3
+import time
+from pathlib import Path
+from typing import Any
+
+from .rds import Event
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS runs (
+    id INTEGER PRIMARY KEY, job TEXT NOT NULL, origin TEXT NOT NULL, status TEXT NOT NULL,
+    queued REAL NOT NULL, started REAL, finished REAL, error TEXT);
+CREATE TABLE IF NOT EXISTS stations (
+    khz INTEGER PRIMARY KEY, pi TEXT, name TEXT, program TEXT, level REAL,
+    first_seen REAL NOT NULL, last_seen REAL NOT NULL, in_last_scan INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS messages (
+    id INTEGER PRIMARY KEY, ts REAL NOT NULL, run_id INTEGER, khz INTEGER NOT NULL,
+    kind TEXT NOT NULL, text TEXT NOT NULL, artist TEXT, title TEXT, raw TEXT);
+CREATE INDEX IF NOT EXISTS messages_khz ON messages (khz, id);
+CREATE INDEX IF NOT EXISTS messages_ts ON messages (ts);
+"""
+
+
+class Store:
+    def __init__(self, path: Path | str) -> None:
+        self.db = sqlite3.connect(path, isolation_level=None)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.executescript(_SCHEMA)
+        # Запуски, оборванные остановкой приложения.
+        self.db.execute(
+            "UPDATE runs SET status='interrupted', finished=? WHERE status IN ('queued','running')",
+            (time.time(),),
+        )
+
+    def close(self) -> None:
+        self.db.close()
+
+    def _all(self, sql: str, args: tuple | list = ()) -> list[dict[str, Any]]:
+        return [dict(r) for r in self.db.execute(sql, args)]
+
+    def add_run(self, job: str, origin: str) -> int:
+        cursor = self.db.execute(
+            "INSERT INTO runs (job, origin, status, queued) VALUES (?,?,'queued',?)", (job, origin, time.time())
+        )
+        return int(cursor.lastrowid or 0)
+
+    def update_run(self, run_id: int, status: str, error: str | None = None) -> None:
+        now = time.time()
+        if status == "running":
+            self.db.execute("UPDATE runs SET status=?, started=COALESCE(started,?) WHERE id=?", (status, now, run_id))
+        elif status == "queued":
+            self.db.execute("UPDATE runs SET status=? WHERE id=?", (status, run_id))
+        else:
+            self.db.execute("UPDATE runs SET status=?, finished=?, error=? WHERE id=?", (status, now, error, run_id))
+
+    def save_scan(self, start_khz: int, end_khz: int, found: list[tuple[int, float]]) -> None:
+        """Обновляет отметку «есть в эфире» только внутри просканированного участка."""
+        now = time.time()
+        with self.db:
+            self.db.execute("BEGIN")
+            self.db.execute("UPDATE stations SET in_last_scan=0 WHERE khz BETWEEN ? AND ?", (start_khz, end_khz))
+            self.db.executemany(
+                "INSERT INTO stations (khz, level, first_seen, last_seen, in_last_scan) VALUES (?,?,?,?,1) "
+                "ON CONFLICT(khz) DO UPDATE SET level=excluded.level, last_seen=excluded.last_seen, in_last_scan=1",
+                [(khz, level, now, now) for khz, level in found],
+            )
+
+    def saved_stations(self) -> list[int]:
+        return [r["khz"] for r in self._all("SELECT khz FROM stations WHERE in_last_scan=1 ORDER BY khz")]
+
+    def update_station(self, khz: int, pi: str | None, name: str | None, program: str | None) -> None:
+        now = time.time()
+        self.db.execute(
+            "INSERT INTO stations (khz, pi, name, program, first_seen, last_seen) VALUES (?,?,?,?,?,?) "
+            "ON CONFLICT(khz) DO UPDATE SET pi=COALESCE(excluded.pi,pi), name=COALESCE(excluded.name,name), "
+            "program=COALESCE(excluded.program,program), last_seen=excluded.last_seen",
+            (khz, pi, name, program, now, now),
+        )
+
+    def add_message(self, run_id: int, khz: int, event: Event) -> None:
+        self.db.execute(
+            "INSERT INTO messages (ts, run_id, khz, kind, text, artist, title, raw) VALUES (?,?,?,?,?,?,?,?)",
+            (time.time(), run_id, khz, event.kind, event.text, event.artist, event.title, event.raw),
+        )
+
+    def stations(self) -> list[dict[str, Any]]:
+        return self._all(
+            "SELECT s.*, (SELECT text FROM messages m WHERE m.khz=s.khz AND m.kind IN ('text','track') "
+            "ORDER BY m.id DESC LIMIT 1) AS last_text FROM stations s ORDER BY khz"
+        )
+
+    def messages(
+        self, khz: int | None = None, kinds: list[str] | None = None, before: int | None = None, limit: int = 100
+    ) -> list[dict[str, Any]]:
+        where, args = ["1=1"], []
+        if khz is not None:
+            where.append("m.khz=?")
+            args.append(khz)
+        if kinds:
+            where.append(f"m.kind IN ({','.join('?' * len(kinds))})")
+            args += kinds
+        if before is not None:
+            where.append("m.id<?")
+            args.append(before)
+        return self._all(
+            "SELECT m.*, s.name AS station FROM messages m LEFT JOIN stations s ON s.khz=m.khz "
+            f"WHERE {' AND '.join(where)} ORDER BY m.id DESC LIMIT ?",
+            [*args, limit],
+        )
+
+    def runs(self, limit: int = 50) -> list[dict[str, Any]]:
+        return self._all("SELECT * FROM runs ORDER BY id DESC LIMIT ?", (limit,))
+
+    def purge(self, days: int) -> None:
+        border = time.time() - days * 86400
+        self.db.execute("DELETE FROM messages WHERE ts<?", (border,))
+        self.db.execute("DELETE FROM runs WHERE finished<?", (border,))

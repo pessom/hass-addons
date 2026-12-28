@@ -1,0 +1,25 @@
+#!/command/with-contenv bashio
+# shellcheck shell=bash
+# ==============================================================================
+# Start the SDR Scan application
+# ==============================================================================
+
+set -e
+
+export PYTHONUNBUFFERED=1
+
+bashio::log.info "Starting SDR Scan..."
+cd /opt/sdr-scan
+
+# 172.30.32.2 is the ingress proxy, 127.0.0.1 is the health check
+exec python3 -m sdrscan \
+    --jobs /config/jobs.yaml \
+    --data /data/sdr-scan \
+    --device="$(bashio::config 'device')" \
+    --gain="$(bashio::config 'gain')" \
+    --ppm="$(bashio::config 'ppm')" \
+    --history-days="$(bashio::config 'history_days')" \
+    --log-level="$(bashio::config 'log_level')" \
+    --host 0.0.0.0 \
+    --allow 172.30.32.2 \
+    --allow 127.0.0.1

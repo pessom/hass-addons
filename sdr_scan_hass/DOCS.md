@@ -1,0 +1,82 @@
+# Home Assistant Add-on: SDR Scan
+
+Runs jobs on an RTL-SDR dongle: finds FM stations and receives their RDS data
+(station name, radio text, artist and title). The results are shown on the
+**SDR Scan** page in the sidebar; the page is in Russian. The add-on does not
+create entities in Home Assistant.
+
+## Installation
+
+1. Add the repository `https://github.com/pessom/hass-addons` in
+   **Settings → Add-ons → Add-on Store → ⋮ → Repositories**.
+2. Install the **SDR Scan** add-on. The image is built on your device, which
+   takes several minutes.
+3. Stop other programs that use the dongle (RTL-SDR TCP Server, rtl_433, ...):
+   it can serve only one at a time.
+4. Start the add-on, open **SDR Scan** in the sidebar and start `fm_survey`.
+
+## Configuration
+
+| Option | Description |
+|---|---|
+| `log_level` | `debug`, `info`, `warning` or `error`. |
+| `device` | Index or serial number of the dongle, `0` for a single one. |
+| `gain` | `auto` or tuner gain in dB, e.g. `19.7`. If RDS reception is poor, try `20`, `30` and `40`. |
+| `ppm` | Frequency correction, usually `0` for RTL-SDR Blog V4. |
+| `history_days` | How many days the history is kept. |
+
+## Jobs
+
+Jobs are described in `jobs.yaml` in the add-on config folder
+(`/addon_configs/<repository>_sdr_scan_hass`), created on the first start. After
+editing it press «Перечитать jobs.yaml» on the page. If the file has an error,
+the page shows it and the previous jobs keep working.
+
+| Field | Description |
+|---|---|
+| `name` | Latin letters, digits, `_` and `-`. |
+| `schedule` | Cron expression with five fields in local time, `@startup`, or nothing (manual start only). |
+| `duration` | Time limit: `30m`, `3h`, `1h30m`. |
+| `priority` | Integer, default `0`. A higher one interrupts a lower one, equal ones wait. |
+| `save` | `change` (default, no repeats within 10 minutes), `all` or `none`. |
+| `enabled` | `false` turns the schedule off; the job can still be started manually. |
+| `steps` | Steps, in order. |
+
+An interrupted job starts again when the dongle is free. Its `duration` is
+counted from the first start.
+
+### Steps
+
+- `scan` finds stations: `from`, `to` (MHz), `step_khz` (default 100),
+  `threshold_db` (default 8, lower finds weaker stations and more false ones),
+  `integrate` (default `5s`).
+- `rds` visits stations once: `stations` is `found` (by this job), `saved` (last
+  scan) or a list of frequencies; `dwell` (default `30s`); `skip_silent` (default
+  `10s`, leave a station without RDS early).
+- `watch` keeps listening until `duration` ends or the job is stopped, and must
+  be the last step: `stations`, `mode: rotate`, `dwell` (default `20s`). A single
+  station is received continuously.
+
+`rds` and `watch` accept `charset`: `auto`, `rds` or `cp1251`. Use `cp1251` if
+Cyrillic text looks like «Áîëüøå».
+
+### Example: watch one station, survey the band every morning
+
+```yaml
+jobs:
+  - name: always
+    schedule: "@startup"
+    steps:
+      - watch: {stations: [101.2]}
+  - name: survey
+    schedule: "0 6 * * *"
+    priority: 5
+    steps:
+      - scan: {}
+      - rds: {dwell: 30s}
+```
+
+## Data
+
+The history is a SQLite database in the add-on data. It survives restarts and
+updates and is included in backups; the add-on is stopped while a backup is made.

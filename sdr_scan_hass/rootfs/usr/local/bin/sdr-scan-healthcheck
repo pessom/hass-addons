@@ -1,0 +1,7 @@
+#!/bin/bash
+# ==============================================================================
+# Docker HEALTHCHECK: healthy when the API answers
+# ==============================================================================
+set -euo pipefail
+
+curl -fs -o /dev/null --max-time 5 http://127.0.0.1:8099/api/status

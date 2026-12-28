@@ -1,0 +1,179 @@
+import asyncio
+from contextlib import suppress
+
+import pytest
+from aiohttp.test_utils import TestClient, TestServer
+
+from sdrscan.app import App
+from sdrscan.config import parse_jobs
+from sdrscan.engine import Engine
+from sdrscan.receiver import ReceiverError, SimulatedReceiver
+from sdrscan.store import Store
+from sdrscan.web import create_web
+
+JOBS = """
+jobs:
+  - {name: survey, priority: 5, steps: [{scan: {}}, {rds: {dwell: 0.1s, skip_silent: 0.05s}}]}
+  - {name: watch, steps: [{watch: {stations: [101.2, 91.2], dwell: 0.05s}}]}
+  - {name: short, duration: 0.1s, steps: [{watch: {stations: [101.2]}}]}
+  - {name: other, steps: [{watch: {stations: [101.2]}}]}
+  - {name: nosave, save: none, steps: [{scan: {}}, {rds: {dwell: 0.05s}}]}
+  - {name: saved, steps: [{rds: {stations: saved, dwell: 0.05s}}]}
+"""
+
+
+class Radio(SimulatedReceiver):
+    """Проверяет, что приёмник никогда не используется дважды одновременно."""
+
+    def __init__(self):
+        super().__init__(delay=0.005)
+        self.busy, self.visited, self.fail = False, [], 0
+
+    async def rds(self, khz):
+        assert not self.busy, "приёмник занят"
+        self.busy = True
+        try:
+            self.visited.append(khz)
+            if self.fail:
+                self.fail -= 1
+                raise ReceiverError("нет приёмника")
+            async for group in super().rds(khz):
+                yield group
+        finally:
+            await asyncio.sleep(0.005)
+            self.busy = False
+
+
+def scenario(body):
+    async def main():
+        radio, store = Radio(), Store(":memory:")
+        engine = Engine(radio, store)
+        engine.retry_delay = 0.01
+        worker = asyncio.create_task(engine.run_forever())
+        try:
+            await body(engine, store, radio, parse_jobs(JOBS))
+            assert not worker.done()
+        finally:
+            worker.cancel()
+            with suppress(asyncio.CancelledError):
+                await worker
+        assert not radio.busy
+        store.close()
+
+    asyncio.run(asyncio.wait_for(main(), 20))
+
+
+async def until(condition):
+    async with asyncio.timeout(5):
+        while not condition():
+            await asyncio.sleep(0.005)
+
+
+def statuses(store):
+    return {r["job"]: r["status"] for r in store.runs()}
+
+
+def test_survey_finds_stations_and_songs():
+    async def body(engine, store, radio, jobs):
+        engine.submit(jobs["survey"], "manual")
+        await until(lambda: statuses(store)["survey"] == "done")
+        assert [s["khz"] for s in store.stations()] == [91_200, 101_200, 104_500] == radio.visited
+        assert store.stations()[0]["name"] == "ROCK FM"
+        tracks = store.messages(kinds=["track"])
+        assert {t["khz"] for t in tracks} == {91_200, 101_200} and tracks[0]["artist"]
+        texts = [(m["khz"], m["text"]) for m in store.messages(kinds=["text"])]
+        assert len(texts) == len(set(texts))  # save: change не пишет повторы
+    scenario(body)
+
+
+def test_priority_preempts_and_resumes():
+    async def body(engine, store, radio, jobs):
+        engine.submit(jobs["watch"], "manual")
+        await until(lambda: len(set(radio.visited)) == 2)
+        assert engine.submit(jobs["watch"], "manual") is None
+        engine.submit(jobs["other"], "manual")
+        engine.submit(jobs["survey"], "manual")
+        await until(lambda: statuses(store)["survey"] == "done")
+        await until(lambda: statuses(store)["watch"] == "running")  # равная other ждёт
+        assert statuses(store)["other"] == "queued"
+        assert engine.stop("other") and engine.stop("watch") and not engine.stop("short")
+        await until(lambda: engine.current is None)
+        assert statuses(store) == {"watch": "stopped", "other": "stopped", "survey": "done"}
+    scenario(body)
+
+
+def test_duration_ends_job_normally():
+    async def body(engine, store, radio, jobs):
+        engine.submit(jobs["short"], "manual")
+        await until(lambda: statuses(store)["short"] == "done")
+        assert radio.visited == [101_200]
+    scenario(body)
+
+
+def test_failures():
+    async def body(engine, store, radio, jobs):
+        engine.submit(jobs["saved"], "manual")
+        await until(lambda: statuses(store)["saved"] == "failed")
+        assert "список станций пуст" in store.runs()[0]["error"]
+        radio.fail = 3  # временный сбой переживается
+        engine.submit(jobs["watch"], "manual")
+        await until(lambda: store.messages())
+        engine.stop("watch")
+        await until(lambda: engine.current is None)
+        radio.fail = 100
+        engine.submit(jobs["watch"], "manual")
+        await until(lambda: statuses(store) and store.runs()[0]["status"] == "failed")
+        assert store.runs()[0]["error"] == "нет приёмника"
+    scenario(body)
+
+
+def test_save_none_writes_nothing():
+    async def body(engine, store, radio, jobs):
+        engine.submit(jobs["nosave"], "manual")
+        await until(lambda: statuses(store)["nosave"] == "done")
+        assert radio.visited and not store.stations() and not store.messages()
+    scenario(body)
+
+
+def test_partial_scan_keeps_other_stations():
+    store = Store(":memory:")
+    store.save_scan(87_500, 108_000, [(91_200, 20.0), (101_200, 20.0)])
+    store.save_scan(87_500, 95_000, [(92_000, 20.0)])
+    assert store.saved_stations() == [92_000, 101_200]
+
+
+def test_restart_marks_unfinished_runs(tmp_path):
+    store = Store(tmp_path / "db")
+    store.add_run("a", "manual")
+    store.close()
+    assert Store(tmp_path / "db").runs()[0]["status"] == "interrupted"
+
+
+def test_web(tmp_path):
+    path = tmp_path / "jobs.yaml"
+    path.write_text(JOBS)
+    header = {"X-Requested-With": "sdr-scan"}
+
+    async def main():
+        store = Store(":memory:")
+        app = App(Engine(SimulatedReceiver(0.01), store), store, path)
+        app.reload()
+        async with TestClient(TestServer(create_web(app))) as c:
+            page = await c.get("/")
+            assert page.status == 200 and "script-src 'self'" in page.headers["Content-Security-Policy"]
+            assert (await c.get("/static/app.js")).status == 200
+            assert (await c.post("/api/jobs/survey/start")).status == 403
+            assert (await c.post("/api/jobs/survey/start", headers=header)).status == 200
+            assert (await c.post("/api/jobs/survey/start", headers=header)).status == 409
+            assert (await c.post("/api/jobs/none/start", headers=header)).status == 404
+            assert (await (await c.get("/api/status")).json())["jobs"][0]["state"] == "queued"
+            assert (await c.post("/api/jobs/survey/stop", headers=header)).status == 200
+            for query in ("limit=0", "limit=x", "khz=-1", "kinds=bad", "before=" + "9" * 30):
+                assert (await c.get(f"/api/messages?{query}")).status == 400, query
+            path.write_text("jobs: [")
+            assert (await c.post("/api/reload", headers=header)).status == 422
+            assert len(app.jobs) == 6  # прежние джобы сохранились
+        async with TestClient(TestServer(create_web(app, frozenset({"172.30.32.2"})))) as c:
+            assert (await c.get("/api/status")).status == 403
+
+    asyncio.run(main())

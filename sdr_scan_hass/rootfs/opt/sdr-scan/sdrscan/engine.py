@@ -1,0 +1,242 @@
+"""Очередь джоб с приоритетами и выполнение шагов. Приёмник один, значит и джоба одна."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from contextlib import aclosing
+from dataclasses import dataclass, field
+
+from .config import Job, RdsStep, ScanStep, WatchStep
+from .rds import Event, RdsParser
+from .receiver import Receiver, ReceiverError
+from .spectrum import find_stations
+from .store import Store
+
+log = logging.getLogger(__name__)
+
+REPEAT_SECONDS = 600.0  # тот же текст позже этого срока считается новым появлением
+WATCH_ATTEMPTS = 5
+
+
+class JobError(RuntimeError):
+    pass
+
+
+@dataclass(eq=False)
+class Run:
+    id: int
+    job: Job
+    origin: str
+    detail: str = ""
+    deadline: float | None = None  # по часам цикла событий; отсчёт от первого старта
+    task: asyncio.Task[None] | None = None
+    cancel_reason: str | None = None  # stopped | preempted | interrupted
+    found: list[int] = field(default_factory=list)
+
+    def cancel(self, reason: str) -> None:
+        # Повторная отмена могла бы прервать освобождение приёмника.
+        if self.cancel_reason is None:
+            self.cancel_reason = reason
+            if self.task:
+                self.task.cancel()
+        elif self.cancel_reason == "preempted":
+            self.cancel_reason = reason
+
+
+class Recorder:
+    """Решает, какие события попадут в историю."""
+
+    def __init__(self, store: Store, run: Run) -> None:
+        self.store, self.run = store, run
+        self.seen: dict[tuple[int, str, str], float] = {}
+
+    def record(self, khz: int, event: Event) -> None:
+        mode = self.run.job.save
+        if mode == "none":
+            return
+        now, key = time.monotonic(), (khz, event.kind, event.text)
+        last = self.seen.get(key)
+        self.seen[key] = now
+        if len(self.seen) > 5000:
+            self.seen = {k: t for k, t in self.seen.items() if now - t < REPEAT_SECONDS}
+        # Программа и трафик приходят только при смене, их повтор всегда осмыслен.
+        repeats = event.kind in ("text", "track", "name")
+        if mode == "change" and repeats and last is not None and now - last < REPEAT_SECONDS:
+            return
+        self.store.add_message(self.run.id, khz, event)
+
+
+class Engine:
+    def __init__(self, receiver: Receiver, store: Store) -> None:
+        self.receiver, self.store = receiver, store
+        self.queue: list[Run] = []
+        self.current: Run | None = None
+        self.retry_delay = 10.0
+        self._wake = asyncio.Event()
+
+    def active(self, name: str) -> Run | None:
+        return next((r for r in [self.current, *self.queue] if r and r.job.name == name), None)
+
+    def submit(self, job: Job, origin: str) -> Run | None:
+        """Ставит джобу в очередь. Если она уже там или работает, возвращает None."""
+        if self.active(job.name):
+            log.info("джоба %s уже в очереди или работает, запуск пропущен", job.name)
+            return None
+        run = Run(self.store.add_run(job.name, origin), job, origin)
+        self.queue.append(run)
+        if self.current and job.priority > self.current.job.priority:
+            log.info("джоба %s прерывает %s", job.name, self.current.job.name)
+            self.current.cancel("preempted")
+        self._wake.set()
+        return run
+
+    def stop(self, name: str) -> bool:
+        run = self.active(name)
+        if run is None:
+            return False
+        if run in self.queue:
+            self.queue.remove(run)
+            self.store.update_run(run.id, "stopped")
+        else:
+            run.cancel("stopped")
+        return True
+
+    async def run_forever(self) -> None:
+        try:
+            while True:
+                while not self.queue:
+                    self._wake.clear()
+                    await self._wake.wait()
+                run = max(self.queue, key=lambda r: (r.job.priority, -r.id))
+                self.queue.remove(run)
+                await self._run(run)
+        finally:
+            if self.current and self.current.task:
+                self.current.cancel("interrupted")
+                await asyncio.gather(self.current.task, return_exceptions=True)
+
+    async def _run(self, run: Run) -> None:
+        loop = asyncio.get_running_loop()
+        if run.deadline is None and run.job.duration:
+            run.deadline = loop.time() + run.job.duration
+        elif run.deadline is not None and loop.time() >= run.deadline:
+            self.store.update_run(run.id, "done")
+            return
+        run.cancel_reason, run.found, run.detail = None, [], ""
+        self.store.update_run(run.id, "running")
+        log.info("джоба %s: старт (%s)", run.job.name, run.origin)
+        self.current = run
+        run.task = asyncio.create_task(self._execute(run))
+        await asyncio.wait({run.task})
+        self.current = None
+
+        status, error = "done", None
+        if run.task.cancelled():
+            status = run.cancel_reason or "interrupted"
+        elif exception := run.task.exception():
+            status, error = "failed", str(exception) or type(exception).__name__
+            expected = isinstance(exception, (JobError, ReceiverError))
+            log.error("джоба %s: %s", run.job.name, error, exc_info=None if expected else exception)
+        run.task, run.detail = None, ""
+        if status == "preempted":
+            # Вернётся в очередь и начнётся заново, срок duration при этом не продлевается.
+            self.queue.append(run)
+            status = "queued"
+        self.store.update_run(run.id, status, error)
+        log.info("джоба %s: %s", run.job.name, status)
+
+    async def _execute(self, run: Run) -> None:
+        recorder = Recorder(self.store, run)
+        try:
+            async with asyncio.timeout_at(run.deadline) as limit:
+                for step in run.job.steps:
+                    if isinstance(step, ScanStep):
+                        await self._scan(run, step)
+                    elif isinstance(step, RdsStep):
+                        await self._survey(run, step, recorder)
+                    else:
+                        await self._watch(run, step, recorder)
+        except TimeoutError:
+            if not limit.expired():
+                raise
+            # Истёк duration - это штатное завершение.
+
+    def _resolve(self, run: Run, stations: str | tuple[int, ...]) -> list[int]:
+        if stations == "found":
+            result = run.found
+        elif stations == "saved":
+            result = self.store.saved_stations()
+        else:
+            result = list(stations)
+        if not result:
+            raise JobError("список станций пуст: сканирование ничего не нашло или ещё не выполнялось")
+        return list(result)
+
+    async def _scan(self, run: Run, step: ScanStep) -> None:
+        run.detail = f"сканирование {step.start_khz / 1000:.1f}-{step.end_khz / 1000:.1f} МГц"
+        spectrum = await self.receiver.spectrum(step.start_khz, step.end_khz, step.integrate)
+        found = find_stations(spectrum, step.start_khz, step.end_khz, step.step_khz, step.threshold_db)
+        run.found = [khz for khz, _ in found]
+        log.info("найдено станций: %d", len(found))
+        if run.job.save != "none":
+            self.store.save_scan(step.start_khz, step.end_khz, found)
+
+    async def _listen(
+        self, run: Run, khz: int, parser: RdsParser, recorder: Recorder,
+        dwell: float | None, skip_silent: float | None = None,
+    ) -> None:
+        """Слушает станцию dwell секунд. Без RDS уходит раньше, через skip_silent."""
+        loop = asyncio.get_running_loop()
+        parser.restart()
+        end = loop.time() + dwell if dwell else None
+        silent_end = loop.time() + skip_silent if skip_silent else None
+        known: tuple[str | None, ...] = ()
+        async with aclosing(self.receiver.rds(khz)) as groups:
+            while True:
+                limits = [t for t in (end, silent_end) if t is not None]
+                try:
+                    async with asyncio.timeout_at(min(limits, default=None)) as limit:
+                        group = await anext(groups)
+                except TimeoutError:
+                    if not limit.expired():
+                        raise
+                    return
+                silent_end = None
+                for event in parser.feed(group):
+                    recorder.record(khz, event)
+                state = (parser.pi, parser.ps, parser.program)
+                if state != known and run.job.save != "none":
+                    known = state
+                    self.store.update_station(khz, *state)
+                if end is not None and loop.time() >= end:
+                    return
+
+    async def _survey(self, run: Run, step: RdsStep, recorder: Recorder) -> None:
+        stations = self._resolve(run, step.stations)
+        for number, khz in enumerate(stations, 1):
+            run.detail = f"RDS {khz / 1000:.1f} МГц ({number}/{len(stations)})"
+            await self._listen(run, khz, RdsParser(step.charset), recorder, step.dwell, step.skip_silent)
+
+    async def _watch(self, run: Run, step: WatchStep, recorder: Recorder) -> None:
+        stations = self._resolve(run, step.stations)
+        parsers = {khz: RdsParser(step.charset) for khz in stations}
+        dwell = step.dwell if len(stations) > 1 else None  # одну станцию слушаем непрерывно
+        loop = asyncio.get_running_loop()
+        failures = 0
+        while True:
+            for khz in stations:
+                run.detail = f"слежение {khz / 1000:.1f} МГц"
+                started = loop.time()
+                try:
+                    await self._listen(run, khz, parsers[khz], recorder, dwell)
+                    failures = 0
+                except ReceiverError as e:
+                    # Долгая успешная работа перед сбоем обнуляет счётчик.
+                    failures = 1 if loop.time() - started > 60 else failures + 1
+                    if failures >= WATCH_ATTEMPTS:
+                        raise
+                    log.warning("сбой приёмника (%d/%d): %s", failures, WATCH_ATTEMPTS, e)
+                    run.detail = "сбой приёмника, повтор"
+                    await asyncio.sleep(self.retry_delay)

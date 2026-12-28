@@ -1,0 +1,19 @@
+# Джобы SDR Scan. После правки нажмите «Перечитать jobs.yaml» на странице.
+# Все параметры описаны на вкладке «Документация» аддона.
+jobs:
+  # Утренний обход: найти станции и послушать RDS каждой.
+  - name: fm_survey
+    schedule: "0 8 * * *"        # минуты часы день месяц день_недели
+    priority: 5
+    steps:
+      - scan: {from: 87.5, to: 108.0}
+      - rds: {stations: found, dwell: 30s}
+
+  # Слежение за выбранными станциями. Укажите свои частоты и поставьте enabled: true.
+  - name: watch_favorites
+    enabled: false
+    schedule: "0 9 * * *"
+    duration: 3h
+    save: change
+    steps:
+      - watch: {stations: [101.2, 103.7], mode: rotate, dwell: 20s}

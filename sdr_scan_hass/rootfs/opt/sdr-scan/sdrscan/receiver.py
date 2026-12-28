@@ -12,6 +12,7 @@ from collections.abc import AsyncIterator
 from contextlib import suppress
 from typing import Any, Protocol
 
+from .rds import decode_bytes
 from .spectrum import Spectrum, parse_rtl_power
 
 log = logging.getLogger(__name__)
@@ -26,9 +27,9 @@ class ReceiverError(RuntimeError):
 
 
 class Receiver(Protocol):
-    async def spectrum(self, start_khz: int, end_khz: int, integrate: float) -> Spectrum: ...
+    async def spectrum(self, start_khz: int, end_khz: int, integrate: float, gain: str | None = None) -> Spectrum: ...
 
-    def rds(self, khz: int) -> AsyncIterator[dict[str, Any]]: ...
+    def rds(self, khz: int, gain: str | None = None) -> AsyncIterator[dict[str, Any]]: ...
 
 
 class _Process:
@@ -83,17 +84,21 @@ class _Process:
 
 class RtlReceiver:
     def __init__(self, device: str = "0", gain: str = "auto", ppm: int = 0) -> None:
-        self._common = ["-d", device]
-        if gain != "auto":
-            self._common += ["-g", gain]
-        if ppm:
-            self._common += ["-p", str(ppm)]
+        self.device, self.gain, self.ppm = device, gain, ppm
 
-    async def spectrum(self, start_khz: int, end_khz: int, integrate: float) -> Spectrum:
+    def _tuner(self, gain: str | None) -> list[str]:
+        gain = gain or self.gain
+        return [
+            "-d", self.device,
+            *(["-g", gain] if gain != "auto" else []),
+            *(["-p", str(self.ppm)] if self.ppm else []),
+        ]
+
+    async def spectrum(self, start_khz: int, end_khz: int, integrate: float, gain: str | None = None) -> Spectrum:
         # Запас по краям, чтобы крайние станции попали в спектр целиком.
         band = f"{(start_khz - 200) * 1000}:{(end_khz + 200) * 1000}:25000"
         process = await _Process.start(
-            "rtl_power", "-f", band, "-i", str(max(1, round(integrate))), "-1", "-c", "20%", *self._common, "-"
+            "rtl_power", "-f", band, "-i", str(max(1, round(integrate))), "-1", "-c", "20%", *self._tuner(gain), "-"
         )
         try:
             assert process.process.stdout
@@ -127,7 +132,7 @@ class RtlReceiver:
             except (BrokenPipeError, ConnectionResetError):
                 raise await target.failure("неожиданно завершился") from None
 
-    async def rds(self, khz: int) -> AsyncIterator[dict[str, Any]]:
+    async def rds(self, khz: int, gain: str | None = None) -> AsyncIterator[dict[str, Any]]:
         started: list[_Process] = []
         tasks: list[asyncio.Task[Any]] = []
         try:
@@ -137,7 +142,7 @@ class RtlReceiver:
             started.append(decoder)
             tuner = await _Process.start(
                 "rtl_fm", "-M", "fm", "-l", "0", "-A", "std", "-s", SAMPLE_RATE, "-F", "9",
-                "-f", str(khz * 1000), *self._common, "-",
+                "-f", str(khz * 1000), *self._tuner(gain), "-",
             )
             started.append(tuner)
             pump = asyncio.create_task(self._pump(tuner, decoder))
@@ -167,26 +172,34 @@ class RtlReceiver:
                 await process.stop()
 
 
+def raw_groups(pi: str, name: str, text: str, codec: str = "cp1251") -> list[str]:
+    """Сырые группы 0A и 2A с названием и текстом, как их показывает redsea."""
+    ps, rt = name.encode(codec).ljust(8), text.encode(codec)[:63] + b"\r"
+    rt = rt.ljust(-(-len(rt) // 4) * 4)
+    return [f"{pi} {0x0408 + i:04X} E0E0 {ps[i * 2:i * 2 + 2].hex()}" for i in range(4)] + [
+        f"{pi} {0x2000 + i // 4:04X} {rt[i:i + 2].hex()} {rt[i + 2:i + 4].hex()}" for i in range(0, len(rt), 4)]
+
+
 class SimulatedReceiver:
     """Имитация эфира для проверки интерфейса и джоб без железа."""
 
     STATIONS = {
-        91_200: ("0x7201", "ROCK FM", "Rock music", [("Nova", "First Light"), ("Delta", "Long Road")]),
-        101_200: ("0x7202", "DEMO", "Pop music", [("Анна", "Утро"), ("Марк", "Дорога домой")]),
-        104_500: ("0x7203", "NEWS", "News", []),
+        91_200: ("7201", "ROCK FM", "Rock music", [("Nova", "First Light"), ("Delta", "Long Road")]),
+        101_200: ("7202", "DEMO", "Pop music", [("Анна", "Утро"), ("Марк", "Дорога домой")]),
+        104_500: ("7203", "NEWS", "News", []),
     }
 
     def __init__(self, delay: float = 0.3) -> None:
         self.delay = delay
 
-    async def spectrum(self, start_khz: int, end_khz: int, integrate: float) -> Spectrum:
+    async def spectrum(self, start_khz: int, end_khz: int, integrate: float, gain: str | None = None) -> Spectrum:
         await asyncio.sleep(self.delay)
         return [
             (float(f), random.uniform(-41, -40) + (25 if any(abs(f - s) <= 75 for s in self.STATIONS) else 0))
             for f in range(start_khz - 200, end_khz + 201, 25)
         ]
 
-    async def rds(self, khz: int) -> AsyncIterator[dict[str, Any]]:
+    async def rds(self, khz: int, gain: str | None = None) -> AsyncIterator[dict[str, Any]]:
         station = self.STATIONS.get(khz)
         turn = random.randrange(100)
         while True:
@@ -194,13 +207,13 @@ class SimulatedReceiver:
             if station is None:
                 continue
             pi, name, program, songs = station
-            yield {"pi": pi, "raw_data": f"{pi[2:]} 4000 0000 0000", "ps": name, "prog_type": program, "ta": False}
-            if songs:
-                artist, title = songs[turn // 20 % len(songs)]
-                yield {"pi": pi, "radiotext": f"{artist} - {title}", "radiotext_plus": {
-                    "item_running": True, "item_toggle": 0, "tags": [
-                        {"content-type": "item.artist", "data": artist},
-                        {"content-type": "item.title", "data": title}]}}
-            else:
-                yield {"pi": pi, "radiotext": "Новости каждый час"}
+            artist, title = songs[turn // 20 % len(songs)] if songs else ("", "")
+            text = f"{artist} - {title}" if songs else "Новости каждый час"
+            for raw in raw_groups(pi, name, text):
+                yield {"pi": f"0x{pi}", "raw_data": raw, "prog_type": program, "ta": False}
+            plain = {t: decode_bytes(t.encode("cp1251"), None) for t in (text, artist, title)}
+            yield {"pi": f"0x{pi}", "radiotext": plain[text], "radiotext_plus": {
+                "item_running": bool(songs), "item_toggle": 0, "tags": [
+                    {"content-type": "item.artist", "data": plain[artist]},
+                    {"content-type": "item.title", "data": plain[title]}]}}
             turn += 1

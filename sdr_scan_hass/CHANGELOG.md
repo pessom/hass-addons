@@ -1,5 +1,12 @@
 <!-- https://developers.home-assistant.io/docs/add-ons/presentation#keeping-a-changelog -->
 
+## 0.1.0-ha4
+
+- Names and texts are accepted when every character was received twice in a row, programme type and traffic announcements when repeated three times: no more false data on a weak signal
+- A text received only once during a survey is stored as not confirmed; records of the previous versions are marked the same way
+- Incomplete names and texts are shown in the list of stations
+- `gain` in the `scan`, `rds` and `watch` steps: compare gains without restarting the add-on
+
 ## 0.1.0-ha3
 
 - Fix: after an update the browser could keep the old page script and show "Загрузка…" forever

@@ -1,8 +1,10 @@
 """Превращает поток JSON от redsea в события: текст, трек, трафик, тип программы.
 
-redsea декодирует текст по таблице RDS, но часть станций передаёт кириллицу в
-cp1251, а греческий в cp1253. Поэтому байты собираются ещё и из сырых групп, и при необходимости
-текст перекодируется.
+При слабом сигнале исправление ошибок иногда даёт неверные данные, а redsea
+повторяет однажды принятое название с каждым пакетом. Поэтому тексты собираются
+здесь из сырых групп, и символ считается верным, когда дважды подряд пришёл
+одинаковым. Кроме таблицы RDS поддерживаются cp1251 и cp1253: так часть станций
+передаёт кириллицу и греческий.
 """
 
 from __future__ import annotations
@@ -21,7 +23,16 @@ class Event:
     artist: str | None = None
     title: str | None = None
     raw: str | None = None  # исходные байты в hex
+    confirmed: bool = True  # False: принято лишь однажды, возможны ошибки
 
+
+# Таблица символов RDS (IEC 62106), коды 0x80-0xFF. Нижняя половина почти совпадает с ASCII.
+_RDS_HIGH = (
+    'áàéèíìóòúùÑÇŞβ¡Ĳâäêëîïôöûüñçşǧıĳ'
+    'ªα©‰Ǧěňőπ€£$←↑→↓º¹²³±İńűµ¿÷°¼½¾§'
+    'ÁÀÉÈÍÌÓÒÚÙŘČŠŽÐĿÂÄÊËÎÏÔÖÛÜřčšžđŀ'
+    'ÃÅÆŒŷÝÕØÞŊŔĆŚŹŦðãåæœŵýõøþŋŕćśźŧ '
+)
 
 # Частота букв в процентах: по ней русский текст в cp1251 отличается от греческого в cp1253.
 _FREQUENCY = {
@@ -92,46 +103,78 @@ class Meter:
         return min(100, round(100 * sum(n for _, n in self._received) / (span * self.BLOCKS_PER_SECOND)))
 
 
+def decode_bytes(data: bytes, codec: str | None) -> str:
+    text = data.decode(codec, "replace") if codec else "".join(chr(b) if b < 0x80 else _RDS_HIGH[b - 0x80] for b in data)
+    return "".join(c if c.isprintable() else " " for c in text)
+
+
+class _Repeated:
+    """Пропускает значение, только когда оно пришло подряд нужное число раз."""
+
+    def __init__(self, times: int) -> None:
+        self.times, self.value, self.count = times, None, 0
+
+    def __call__(self, value: Any) -> bool:
+        self.count = self.count + 1 if value == self.value else 1
+        self.value = value
+        return self.count >= self.times
+
+
 class _Buffer:
-    """Собирает строку из сегментов, помня, какие байты действительно приняты."""
+    """Собирает строку из сегментов и отличает подтверждённые символы от принятых однажды."""
+
+    # Столько раз сегменты должны пройти по кругу, чтобы хвост без терминатора считался пустым.
+    CYCLES = 4
 
     def __init__(self, size: int) -> None:
-        self.cells: list[int | None] = [None] * size
-
-    def put(self, position: int, word: int | None) -> None:
-        if word is not None and position + 1 < len(self.cells):
-            self.cells[position] = word >> 8
-            self.cells[position + 1] = word & 0xFF
+        self.size = size
+        self.clear()
 
     def clear(self) -> None:
-        self.cells = [None] * len(self.cells)
+        self.latest: list[int | None] = [None] * self.size
+        self.confirmed: list[int | None] = [None] * self.size
+        self.position, self.cycles = -1, 0
 
-    def content(self) -> bytes | None:
-        """Байты до терминатора 0x0D; None, если внутри есть пропуски."""
+    def put(self, position: int, word: int | None) -> None:
+        if position < self.position:
+            self.cycles += 1
+        self.position = position
+        if word is None or position + 1 >= self.size:
+            return
+        for index, byte in ((position, word >> 8), (position + 1, word & 0xFF)):
+            if self.latest[index] == byte:
+                self.confirmed[index] = byte
+            self.latest[index] = byte
+
+    def content(self, confirmed: bool = True) -> bytes | None:
+        """Строка целиком или None, если она ещё не собрана или как раз меняется."""
+        cells = self.confirmed if confirmed else self.latest
         result = bytearray()
-        for cell in self.cells:
-            if cell == 0x0D:
-                break
+        for index, cell in enumerate(cells):
             if cell is None:
-                # Хвост может быть не передан вовсе, а дыра в середине - это потеря.
-                if any(c is not None for c in self.cells[len(result):]):
-                    return None
+                tail_is_empty = self.size > 8 and self.cycles >= self.CYCLES and not any(
+                    c is not None for c in self.latest[index:])
+                if tail_is_empty:
+                    break
+                return None
+            if cell != self.latest[index]:
+                return None
+            if cell == 0x0D:
                 break
             result.append(cell)
         return bytes(result).rstrip(b" \x00") or None
 
+    def known(self) -> bytes:
+        return bytes(c for c in self.latest if c is not None)
+
     def partial(self, codec: str | None) -> str:
         """То, что уже принято; недостающие символы показаны точками."""
-        cells = self.cells[:self.cells.index(0x0D)] if 0x0D in self.cells else self.cells
-        chars = []
-        for cell in cells:
-            char = "·" if cell is None else bytes([cell]).decode(codec or "ascii", "replace")
-            chars.append(char if char.isprintable() else " ")
-        text = "".join(chars).rstrip("· ")
-        return text + "·" * (len(cells) - len(text)) if text and len(cells) <= 8 else text
-
-    def known(self) -> bytes:
-        return bytes(c for c in self.cells if c is not None)
+        cells = self.latest[:self.latest.index(0x0D)] if 0x0D in self.latest else self.latest
+        text = "".join("·" if c is None else decode_bytes(bytes([c]), codec) for c in cells)
+        if not text.strip("· "):
+            return ""
+        # У названия длина известна, поэтому недостающий конец тоже виден.
+        return text.rstrip() if self.size <= 8 else text.rstrip("· ")
 
 
 class RdsParser:
@@ -146,27 +189,37 @@ class RdsParser:
 
     def restart(self) -> None:
         """Вызывается при повторной настройке на станцию: недособранное неактуально."""
-        self._rt, self._ps, self._ab = _Buffer(64), _Buffer(8), None
-        self._rt_plain = self._rt_fixed = ""
+        self._rt, self._ps = _Buffer(64), _Buffer(8)
+        self._ab: int | None = None
+        self._held: list[tuple[int, int | None]] = []
+        self._text: bytes | None = None
+        self._redsea_text = ""
+        self._same_pi, self._same_program, self._same_traffic = _Repeated(3), _Repeated(3), _Repeated(3)
 
-    def _collect_raw(self, raw: str) -> None:
+    def _collect(self, raw: str) -> None:
         blocks = [None if "-" in b else int(b, 16) for b in raw.split()]
         if len(blocks) != 4 or blocks[1] is None:
             return
         _, b2, b3, b4 = blocks
-        group, version_b = b2 >> 12, bool(b2 & 0x0800)
+        group, version_b, segment = b2 >> 12, bool(b2 & 0x0800), b2 & 15
         if group == 0:
             self._ps.put((b2 & 3) * 2, b4)
         elif group == 2:
+            words = [(segment * 2, b4)] if version_b else [(segment * 4, b3), (segment * 4 + 2, b4)]
             ab = b2 & 0x10
-            if self._ab is not None and ab != self._ab:
-                self._rt.clear()
-            self._ab = ab
-            if version_b:
-                self._rt.put((b2 & 15) * 2, b4)
+            if self._ab is None:
+                self._ab = ab
+            if ab == self._ab:
+                self._held = []
             else:
-                self._rt.put((b2 & 15) * 4, b3)
-                self._rt.put((b2 & 15) * 4 + 2, b4)
+                # Флаг сообщает о новом тексте, но мог и исказиться: ждём второго такого пакета.
+                self._held += words
+                if len({position for position, _ in self._held}) <= len(words):
+                    return
+                self._rt.clear()
+                self._ab, words, self._held = ab, self._held, []
+            for position, word in words:
+                self._rt.put(position, word)
 
     def _codec(self, data: bytes) -> str | None:
         if self.charset != "auto":
@@ -179,54 +232,63 @@ class RdsParser:
             self._station_codec = codec
         return self._station_codec or codec
 
-    def _decode(self, text: str, data: bytes | None) -> str:
-        if data and (codec := self._codec(data)):
-            text = data.decode(codec, errors="replace")
-        return "".join(c if c.isprintable() else " " for c in text).rstrip()
+    def _decode(self, data: bytes) -> str:
+        return decode_bytes(data, self._codec(data))
 
     def partial(self) -> tuple[str, str]:
         """Название и текст, собранные к этому моменту, возможно, не полностью."""
         codec = self._codec(self._ps.known() + self._rt.known())
         return self._ps.partial(codec), self._rt.partial(codec)
 
-    def _tag(self, data: str) -> str:
-        """Метка RT+ приходит в кодировке RDS: берём то же место из исправленного текста."""
-        if self._rt_fixed != self._rt_plain and len(self._rt_fixed) == len(self._rt_plain):
-            at = self._rt_plain.find(data)
-            if at >= 0:
-                return self._rt_fixed[at:at + len(data)].strip()
-        return data.strip()
+    def unconfirmed_text(self) -> Event | None:
+        """Текст, который дошёл целиком, но подтвердить его повтором не удалось."""
+        data = None if self._text else self._rt.content(confirmed=False)
+        text = self._decode(data).strip() if data else ""
+        return Event("text", text, raw=data.hex(), confirmed=False) if data and text else None
+
+    def _tag(self, data: str) -> str | None:
+        """Метка RT+ указывает место в тексте. Берём это место из подтверждённого текста."""
+        if not self._text:
+            return None
+        plain, fixed, source = decode_bytes(self._text, None), self._decode(self._text), self._redsea_text
+        at = source.find(data)
+        same = sum(a == b for a, b in zip(plain, source))
+        if at < 0 or len(source) != len(plain) or same < 0.8 * len(plain):
+            return None  # у redsea ещё прежний или уже следующий текст
+        return fixed[at:at + len(data)].strip() or None
 
     def feed(self, group: dict[str, Any]) -> list[Event]:
         events: list[Event] = []
-        pi = group.get("pi")
-        if pi and pi != self.pi:
-            self.pi = pi
+        if group.get("pi") and self._same_pi(group["pi"]):
+            self.pi = group["pi"]
         if isinstance(group.get("raw_data"), str):
-            self._collect_raw(group["raw_data"])
+            self._collect(group["raw_data"])
 
-        if group.get("ps"):
-            ps = self._decode(group["ps"], self._ps.content()).strip()
+        if name := self._ps.content():
+            ps = self._decode(name).strip()
             if ps and ps != self.ps:
                 self.ps = ps
                 events.append(Event("name", ps))
-        if group.get("prog_type") and group["prog_type"] != self.program:
-            self.program = group["prog_type"]
-            events.append(Event("program", self.program))
-        if "ta" in group and bool(group["ta"]) != self.traffic:
+        program = group.get("prog_type")
+        if program and self._same_program(program) and program != self.program:
+            self.program = program
+            events.append(Event("program", program))
+        if "ta" in group and self._same_traffic(bool(group["ta"])) and bool(group["ta"]) != self.traffic:
             self.traffic = bool(group["ta"])
             if self.traffic:
                 events.append(Event("traffic", "Дорожное объявление"))
         if group.get("radiotext"):
-            data = self._rt.content()
-            self._rt_plain = group["radiotext"].rstrip()
-            self._rt_fixed = self._decode(self._rt_plain, data)
-            if self._rt_fixed.strip():
-                events.append(Event("text", self._rt_fixed.strip(), raw=data.hex() if data else None))
+            self._redsea_text = group["radiotext"].rstrip()
+        data = self._rt.content()
+        # Повтор прежнего текста тоже событие: его отбросит или запишет настройка save.
+        if data and (data != self._text or group.get("radiotext")):
+            self._text = data
+            if text := self._decode(data).strip():
+                events.append(Event("text", text, raw=data.hex()))
         plus = group.get("radiotext_plus")
         if isinstance(plus, dict) and plus.get("item_running"):
-            tags = {t.get("content-type"): self._tag(t.get("data") or "") for t in plus.get("tags", [])}
-            artist, title = tags.get("item.artist") or None, tags.get("item.title") or None
+            tags = {t.get("content-type"): self._tag(t["data"]) for t in plus.get("tags", []) if t.get("data")}
+            artist, title = tags.get("item.artist"), tags.get("item.title")
             if artist or title:
                 text = " - ".join(x for x in (artist, title) if x)
                 events.append(Event("track", text, artist, title))

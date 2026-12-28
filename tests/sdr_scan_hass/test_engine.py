@@ -21,6 +21,7 @@ jobs:
   - {name: short, duration: 0.1s, steps: [{watch: {stations: [101.2]}}]}
   - {name: other, steps: [{watch: {stations: [101.2]}}]}
   - {name: nosave, save: none, steps: [{scan: {}}, {rds: {dwell: 0.05s}}]}
+  - {name: gains, steps: [{rds: {stations: [91.2], dwell: 0.05s, gain: 10}}, {rds: {stations: [91.2], dwell: 0.05s}}]}
   - {name: saved, steps: [{rds: {stations: saved, dwell: 0.05s}}]}
 """
 
@@ -30,17 +31,18 @@ class Radio(SimulatedReceiver):
 
     def __init__(self):
         super().__init__(delay=0.005)
-        self.busy, self.visited, self.fail = False, [], 0
+        self.busy, self.visited, self.fail, self.gains = False, [], 0, set()
 
-    async def rds(self, khz):
+    async def rds(self, khz, gain=None):
         assert not self.busy, "приёмник занят"
         self.busy = True
+        self.gains.add(gain)
         try:
             self.visited.append(khz)
             if self.fail:
                 self.fail -= 1
                 raise ReceiverError("нет приёмника")
-            async for group in super().rds(khz):
+            async for group in super().rds(khz, gain):
                 yield group
         finally:
             await asyncio.sleep(0.005)
@@ -130,6 +132,15 @@ def test_failures():
     scenario(body)
 
 
+def test_gain_is_passed_to_the_receiver():
+    async def body(engine, store, radio, jobs):
+        engine.submit(jobs["gains"], "manual")
+        await until(lambda: statuses(store)["gains"] == "done")
+        assert radio.gains == {"10", None}
+        assert store.stations()[0]["partial_name"] == "ROCK FM"
+    scenario(body)
+
+
 def test_save_none_writes_nothing():
     async def body(engine, store, radio, jobs):
         engine.submit(jobs["nosave"], "manual")
@@ -157,12 +168,18 @@ def test_old_database_is_upgraded(tmp_path):
     db.execute("CREATE TABLE stations (khz INTEGER PRIMARY KEY, pi TEXT, name TEXT, program TEXT, level REAL, "
                "first_seen REAL NOT NULL, last_seen REAL NOT NULL, in_last_scan INTEGER NOT NULL DEFAULT 0)")
     db.execute("INSERT INTO stations VALUES (88500, '0x1', 'A', 'Pop', 19.8, 1, 1, 1)")
+    db.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY, ts REAL NOT NULL, run_id INTEGER, khz INTEGER NOT NULL, "
+               "kind TEXT NOT NULL, text TEXT NOT NULL, artist TEXT, title TEXT, raw TEXT)")
+    db.execute("INSERT INTO messages (ts, khz, kind, text) VALUES (1, 88500, 'text', 'The')")
     db.commit()
     db.close()
     for _ in range(2):
         store = Store(tmp_path / "db")
         store.update_quality(88_500, 42)
         assert store.stations()[0]["quality"] == 42 and store.saved_stations() == [88_500]
+        station, message = store.stations()[0], store.messages()[0]
+        assert (station["name"], station["partial_name"], station["last_text"]) == (None, "A", None)
+        assert message["confirmed"] == 0
         store.close()
 
 
@@ -217,7 +234,7 @@ def test_web(tmp_path):
                 assert (await c.get(f"/api/messages?{query}")).status == 400, query
             path.write_text("jobs: [")
             assert (await c.post("/api/reload", headers=header)).status == 422
-            assert len(app.jobs) == 6  # прежние джобы сохранились
+            assert len(app.jobs) == 7  # прежние джобы сохранились
         async with TestClient(TestServer(create_web(app, frozenset({"172.30.32.2"})))) as c:
             assert (await c.get("/api/status")).status == 403
 

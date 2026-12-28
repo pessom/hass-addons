@@ -22,6 +22,10 @@ QUALITY_SAVE_SECONDS = 10.0
 KINDS = {"text": "текст", "track": "песня", "name": "название", "traffic": "трафик", "program": "тип программы"}
 
 
+def _gain_note(gain: str | None) -> str:
+    return "" if gain is None else ", усиление авто" if gain == "auto" else f", усиление {gain} дБ"
+
+
 class JobError(RuntimeError):
     pass
 
@@ -80,7 +84,9 @@ class Recorder:
         repeats = event.kind in ("text", "track", "name")
         if mode != "all" and repeats and last is not None and now - last < REPEAT_SECONDS:
             return
-        log.info("%.1f МГц, %s: %s", khz / 1000, KINDS[event.kind], event.text)
+        log.info(
+            "%.1f МГц, %s%s: %s", khz / 1000, KINDS[event.kind], "" if event.confirmed else " (не подтверждён)", event.text
+        )
         if mode != "none":
             self.store.add_message(self.run.id, khz, event)
 
@@ -192,9 +198,9 @@ class Engine:
         return list(result)
 
     async def _scan(self, run: Run, step: ScanStep) -> None:
-        run.detail = f"сканирование {step.start_khz / 1000:.1f}-{step.end_khz / 1000:.1f} МГц"
+        run.detail = f"сканирование {step.start_khz / 1000:.1f}-{step.end_khz / 1000:.1f} МГц{_gain_note(step.gain)}"
         log.info("джоба %s: %s", run.job.name, run.detail)
-        spectrum = await self.receiver.spectrum(step.start_khz, step.end_khz, step.integrate)
+        spectrum = await self.receiver.spectrum(step.start_khz, step.end_khz, step.integrate, step.gain)
         found = find_stations(spectrum, step.start_khz, step.end_khz, step.step_khz, step.threshold_db)
         run.found = [khz for khz, _ in found]
         log.info("найдено станций: %d (%s)", len(found), ", ".join(f"{khz / 1000:.1f}" for khz in run.found))
@@ -204,6 +210,7 @@ class Engine:
     async def _listen(
         self, run: Run, khz: int, parser: RdsParser, recorder: Recorder,
         dwell: float | None, skip_silent: float | None = None, number: int = 1, total: int = 1,
+        gain: str | None = None,
     ) -> int | None:
         """Слушает станцию dwell секунд и возвращает качество приёма в процентах.
 
@@ -212,10 +219,13 @@ class Engine:
         meter = Meter()
         run.listening = Listening(khz, number, total, parser, meter, time.time() + dwell if dwell else None)
         try:
-            await self._receive(run, khz, parser, recorder, meter, dwell, skip_silent)
+            await self._receive(run, khz, parser, recorder, meter, dwell, skip_silent, gain)
         finally:
             run.listening = None
             quality = self._save_quality(run, khz, meter)
+        if parser.pi and run.job.save != "none":
+            name, text = parser.partial()
+            self.store.update_partial(khz, name or None, text or None)
         return quality
 
     def _save_quality(self, run: Run, khz: int, meter: Meter) -> int | None:
@@ -226,7 +236,7 @@ class Engine:
 
     async def _receive(
         self, run: Run, khz: int, parser: RdsParser, recorder: Recorder, meter: Meter,
-        dwell: float | None, skip_silent: float | None,
+        dwell: float | None, skip_silent: float | None, gain: str | None,
     ) -> None:
         loop = asyncio.get_running_loop()
         parser.restart()
@@ -234,7 +244,7 @@ class Engine:
         silent_end = loop.time() + skip_silent if skip_silent else None
         known: tuple[str | None, ...] = ()
         next_save = loop.time() + QUALITY_SAVE_SECONDS
-        async with aclosing(self.receiver.rds(khz)) as groups:
+        async with aclosing(self.receiver.rds(khz, gain)) as groups:
             while True:
                 limits = [t for t in (end, silent_end) if t is not None]
                 try:
@@ -252,7 +262,7 @@ class Engine:
                 for event in parser.feed(group):
                     recorder.record(khz, event)
                 state = (parser.pi, parser.ps, parser.program)
-                if state != known and run.job.save != "none":
+                if parser.pi and state != known and run.job.save != "none":
                     known = state
                     self.store.update_station(khz, *state)
                 if end is not None and loop.time() >= end:
@@ -261,15 +271,17 @@ class Engine:
     async def _survey(self, run: Run, step: RdsStep, recorder: Recorder) -> None:
         stations = self._resolve(run, step.stations)
         for number, khz in enumerate(stations, 1):
-            run.detail = f"RDS {khz / 1000:.1f} МГц ({number}/{len(stations)})"
+            run.detail = f"RDS {khz / 1000:.1f} МГц ({number}/{len(stations)}){_gain_note(step.gain)}"
             parser = RdsParser(step.charset)
             log.info("%s: слушаю", run.detail)
             quality = await self._listen(
-                run, khz, parser, recorder, step.dwell, step.skip_silent, number, len(stations)
+                run, khz, parser, recorder, step.dwell, step.skip_silent, number, len(stations), step.gain
             )
             if parser.pi is None:
-                log.info("%.1f МГц: RDS не обнаружен", khz / 1000)
+                log.info("%.1f МГц: RDS не обнаружен%s", khz / 1000, f", качество {quality}%" if quality else "")
                 continue
+            if event := parser.unconfirmed_text():
+                recorder.record(khz, event)
             name, text = parser.partial()
             log.info(
                 "%.1f МГц: качество RDS %s%%, код %s, название: %s, текст: %s",
@@ -285,10 +297,10 @@ class Engine:
         log.info("слежение: %s МГц", ", ".join(f"{khz / 1000:.1f}" for khz in stations))
         while True:
             for number, khz in enumerate(stations, 1):
-                run.detail = f"слежение {khz / 1000:.1f} МГц"
+                run.detail = f"слежение {khz / 1000:.1f} МГц{_gain_note(step.gain)}"
                 started = loop.time()
                 try:
-                    await self._listen(run, khz, parsers[khz], recorder, dwell, None, number, len(stations))
+                    await self._listen(run, khz, parsers[khz], recorder, dwell, None, number, len(stations), step.gain)
                     failures = 0
                 except ReceiverError as e:
                     # Долгая успешная работа перед сбоем обнуляет счётчик.

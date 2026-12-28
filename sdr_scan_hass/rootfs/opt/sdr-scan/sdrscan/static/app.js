@@ -27,6 +27,8 @@ function fill(id, rows, empty) {
   $(id).replaceChildren(...list);
 }
 const percent = (q) => q === null || q === undefined ? "—" : `${q}%`;
+// Подтверждённое значение, а если его нет - принятые обрывки серым цветом
+const unsure = (value, partial) => value || !partial ? cell(value) : cell(`${partial} (неточно)`, "muted");
 function duration(seconds) {
   const s = Math.round(seconds), pad = (n) => String(n).padStart(2, "0");
   return s >= 3600 ? `${Math.floor(s / 3600)}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}` : `${Math.floor(s / 60)}:${pad(s % 60)}`;
@@ -88,7 +90,7 @@ function jobButton(job) {
 }
 function renderMessages() {
   fill("messages", messages.map((m) => [
-    cell(time(m.ts), "num"), cell(`${mhz(m.khz)} ${m.station || ""}`), cell(KINDS[m.kind] || m.kind, "muted"), cell(m.text),
+    cell(time(m.ts), "num"), cell(`${mhz(m.khz)} ${m.station || ""}`), cell((KINDS[m.kind] || m.kind) + (m.confirmed ? "" : ", не подтверждено"), "muted"), cell(m.text),
   ]), "Пока ничего не принято");
 }
 function messagesUrl(before) {
@@ -118,15 +120,15 @@ async function refresh() {
       cell(j.detail || STATES[j.state]), cell(jobButton(j)),
     ]), "Джоб нет, добавьте их в jobs.yaml");
     fill("stations", stations.map((s) => [
-      cell(mhz(s.khz), "num"), cell(s.pi, "num"), cell(s.name), cell(s.program), cell(s.level === null ? null : `${s.level} дБ`, "num"), cell(percent(s.quality), "num"),
-      cell(s.last_text), cell(time(s.last_seen), "num"),
+      cell(mhz(s.khz), "num"), cell(s.pi, "num"), unsure(s.name, s.partial_name), cell(s.program), cell(s.level === null ? null : `${s.level} дБ`, "num"), cell(percent(s.quality), "num"),
+      unsure(s.last_text, s.partial_text), cell(time(s.last_seen), "num"),
     ]), "Станций пока нет, запустите джобу со сканированием");
     fill("runs", runs.map((r) => [
       cell(r.job), cell(ORIGINS[r.origin] || r.origin), cell(time(r.started), "num"), cell(time(r.finished), "num"),
       cell(r.error || RESULTS[r.status] || r.status, r.status === "failed" ? "bad" : ""),
     ]), "Запусков не было");
     const select = $("khz"), chosen = select.value;
-    const options = stations.map((s) => new Option(`${mhz(s.khz)} ${s.name || ""}`, s.khz));
+    const options = stations.map((s) => new Option(`${mhz(s.khz)} ${s.name || s.partial_name || ""}`, s.khz));
     if (document.activeElement !== select) {
       select.replaceChildren(new Option("все", ""), ...options);
       select.value = chosen;

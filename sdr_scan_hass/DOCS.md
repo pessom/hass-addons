@@ -61,6 +61,18 @@ counted from the first start.
 detects Russian (cp1251) and Greek (cp1253) texts. If a short text is detected
 wrong, set `cp1251` or `cp1253`; `rds` is the standard RDS character table.
 
+All steps accept `gain` (`auto` or 0-50 dB), which replaces the add-on option.
+To find the best value, survey the same stations several times and compare the
+quality in the log:
+
+```yaml
+  - name: gain_test
+    steps:
+      - rds: {stations: [88.5, 103.7], gain: 10}
+      - rds: {stations: [88.5, 103.7], gain: 20}
+      - rds: {stations: [88.5, 103.7], gain: 30}
+```
+
 ### Example: watch one station, survey the band every morning
 
 ```yaml
@@ -82,7 +94,10 @@ jobs:
 While a job is running, the page shows the RDS reception quality: the share of
 RDS blocks received during the last 15 seconds. The name needs four intact
 blocks and a radio text up to 32, so with low quality only parts of them arrive;
-missing characters are shown as dots. Move the antenna or change `gain` and
+missing characters are shown as dots.
+A character is accepted when it was received twice in a row, so a new text
+appears after its second repetition. Data that could not be confirmed is marked
+on the page. Move the antenna or change `gain` and
 compare the numbers.
 
 The page also shows the last 500 log lines since the add-on was started.

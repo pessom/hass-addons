@@ -1,3 +1,4 @@
+import random
 from datetime import datetime
 from pathlib import Path
 
@@ -6,7 +7,8 @@ import pytest
 from sdrscan.config import ConfigError, load_jobs, parse_duration, parse_jobs
 from sdrscan.cron import Cron
 from sdrscan import rds
-from sdrscan.rds import Meter, RdsParser, detect_codec
+from sdrscan.rds import Meter, RdsParser, decode_bytes, detect_codec
+from sdrscan.receiver import raw_groups
 from sdrscan.spectrum import find_stations, parse_rtl_power
 
 ROOT = Path(__file__).parents[2]
@@ -100,14 +102,91 @@ def test_flat_spectrum_has_no_stations():
     assert find_stations([(f, -40.0) for f in range(87_000, 108_500, 25)], 87_500, 108_000) == []
 
 
-def test_parser_reports_only_changes_and_running_items():
+def send(parser, name="", text="", times=1, codec="cp1251", ab=0, **extra):
+    """Передаёт название и текст, как станция: times раз подряд."""
+    events = []
+    for _ in range(times):
+        for raw in raw_groups("7201", name, text, codec):
+            kind = raw[5]
+            if (kind == "0" and name) or (kind == "2" and text):
+                if ab and kind == "2":
+                    raw = f"{raw[:5]}{int(raw[5:9], 16) | 0x10:04X}{raw[9:]}"
+                events += parser.feed({"pi": "0x7201", "raw_data": raw, **extra})
+    return events
+
+
+def test_text_needs_confirmation():
     p = RdsParser()
-    first = p.feed({"pi": "0x7201", "ps": "ROCK FM", "prog_type": "News", "ta": True})
-    assert [e.kind for e in first] == ["name", "program", "traffic"]
-    assert p.feed({"pi": "0x7201", "ps": "ROCK FM", "prog_type": "News", "ta": True}) == []
-    tags = [{"content-type": "item.title", "data": "Song"}]
-    assert p.feed({"radiotext_plus": {"item_running": False, "tags": tags}}) == []
-    assert p.feed({"radiotext_plus": {"item_running": True, "tags": tags}})[0].title == "Song"
+    assert send(p, "ROCK FM", "Nova - First Light") == []
+    assert p.partial() == ("ROCK FM", "Nova - First Light") and p.unconfirmed_text().confirmed is False
+    assert [(e.kind, e.text, e.confirmed) for e in send(p, "ROCK FM", "Nova - First Light")] == [
+        ("name", "ROCK FM", True), ("text", "Nova - First Light", True)]
+    assert p.pi == "0x7201" and p.unconfirmed_text() is None
+    assert send(p, "ROCK FM", "Nova - First Light", 3) == []
+
+
+@pytest.mark.parametrize("ab", [0, 1])
+def test_new_text_never_mixes_with_the_old_one(ab):
+    p = RdsParser()
+    send(p, text="Nova - First Light", times=2)
+    assert [e.text for e in send(p, text="Delta - Long Road", times=3, ab=ab)] == ["Delta - Long Road"]
+
+
+def test_program_and_traffic_need_three_repeats():
+    p = RdsParser()
+    p.feed({"prog_type": "News", "ta": False})
+    assert p.feed({"prog_type": "Jazz music", "ta": True}) == []
+    assert p.feed({"prog_type": "News", "ta": True}) == []
+    assert p.feed({"prog_type": "News", "ta": False}) == []
+    assert [e.text for e in p.feed({"prog_type": "News", "ta": False})] == ["News"]
+    for _ in range(2):
+        assert p.feed({"ta": True}) == []
+    assert [e.kind for e in p.feed({"ta": True})] == ["traffic"]
+
+
+def test_noise_never_gives_wrong_data():
+    rnd, p, events = random.Random(7), RdsParser(), []
+    for _ in range(400):
+        for raw in raw_groups("7201", "MIX FM", "102.3 - mixfmradio.com"):
+            blocks = raw.split()
+            for i in range(1, 4):
+                if rnd.random() < 0.12:
+                    blocks[i] = rnd.choice(["----", f"{rnd.randrange(65536):04X}"])
+            events += p.feed({"pi": "0x7201", "raw_data": " ".join(blocks)})
+    assert {(e.kind, e.text) for e in events} == {("name", "MIX FM"), ("text", "102.3 - mixfmradio.com")}
+
+
+def test_text_without_terminator():
+    p, events = RdsParser(), []
+    for _ in range(6):
+        for i, part in enumerate(("4142 4344", "4546 4748")):
+            events += p.feed({"raw_data": f"7201 214{i} {part}"})
+    assert [e.text for e in events] == ["ABCDEFGH"]
+
+
+def test_tags_are_taken_from_the_confirmed_text():
+    p = RdsParser()
+    tags = [{"content-type": "item.artist", "data": "N[va"}, {"content-type": "item.title", "data": "First Light"}]
+    group = {"radiotext": "N[va - First Light", "radiotext_plus": {"item_running": True, "tags": tags}}
+    assert p.feed(group) == []
+    send(p, text="Nova - First Light", times=2)
+    track = p.feed(group)[-1]
+    assert (track.kind, track.artist, track.title) == ("track", "Nova", "First Light")
+    group["radiotext_plus"]["item_running"] = False
+    assert all(e.kind != "track" for e in p.feed(group))
+    group["radiotext_plus"]["item_running"] = True
+    group["radiotext"] = "Something else now"  # следующий текст ещё не подтверждён
+    assert all(e.kind != "track" for e in p.feed(group))
+
+
+def test_gain_option():
+    assert job("[{rds: {stations: [101.2], gain: 20}}]").steps[0].gain == "20"
+    assert job("[{scan: {gain: 19.7}}]").steps[0].gain == "19.7"
+    assert job("[{watch: {gain: auto}}]").steps[0].gain == "auto"
+    assert job("[scan]").steps[0].gain is None
+    for bad in ("-1", "99", "high"):
+        with pytest.raises(ConfigError):
+            job(f"[{{scan: {{gain: {bad}}}}}]")
 
 
 @pytest.mark.parametrize("codec, text", [
@@ -129,24 +208,15 @@ def test_western_text_is_left_to_redsea():
 
 def test_short_name_follows_the_language_of_the_text():
     p = RdsParser()
-    text = "Καλημέρα Κύπρος!".encode("cp1253")
-    for i in range(0, 16, 4):
-        p.feed({"raw_data": f"7201 {0x2140 + i // 4:04X} {text[i:i + 2].hex()} {text[i + 2:i + 4].hex()}"})
-    event, = p.feed({"radiotext": "?" * 16})
-    assert event.text == "Καλημέρα Κύπρος!"
-    name = "ΑΡΤ".encode("cp1253").ljust(8)  # сам по себе неоднозначен
-    for i in range(4):
-        p.feed({"raw_data": f"7201 {0x0408 + i:04X} E0E0 {name[i * 2:i * 2 + 2].hex()}"})
-    assert p.feed({"ps": "???     "})[0].text == "ΑΡΤ"
+    assert send(p, text="Καλημέρα Κύπρος!", times=2, codec="cp1253")[0].text == "Καλημέρα Κύπρος!"
+    assert send(p, name="ΑΡΤ", times=2, codec="cp1253")[0].text == "ΑΡΤ"
 
 
 def test_fixed_charset():
-    for charset, expected in (("cp1253", "Ράδιο"), ("cp1251", "СЬдйп"), ("rds", "?????")):
-        p = RdsParser(charset)
-        data = "Ράδιο".encode("cp1253") + b"\r  "
-        for i in range(0, 8, 4):
-            p.feed({"raw_data": f"7201 {0x2140 + i // 4:04X} {data[i:i + 2].hex()} {data[i + 2:i + 4].hex()}"})
-        assert p.feed({"radiotext": "?????"})[0].text == expected
+    data = "Ράδιο".encode("cp1253")
+    for charset, expected in (("cp1253", "Ράδιο"), ("cp1251", data.decode("cp1251")), ("rds", decode_bytes(data, None))):
+        assert send(RdsParser(charset), text="Ράδιο", times=2, codec="cp1253")[0].text == expected
+    assert send(RdsParser(), text="Beyonc\x82", times=2, codec="latin-1")[0].text == "Beyoncé"
 
 
 def test_partial_name_and_text():
@@ -176,11 +246,3 @@ def test_meter(monkeypatch):
     assert 23 <= m.percent() <= 27
     now[0] += 20
     assert m.percent() == 0
-
-
-def test_lost_block_leaves_text_as_is():
-    p = RdsParser()
-    p.feed({"raw_data": "7201 2140 CFF0 ----"})
-    p.feed({"raw_data": "7201 2141 E8E2 E5F2"})
-    event, = p.feed({"raw_data": "7201 2142 0D20 2020", "radiotext": "x"})
-    assert event.text == "x" and event.raw is None

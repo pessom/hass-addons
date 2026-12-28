@@ -118,6 +118,8 @@ def test_spectrum(tool, tmp_path):
     points = asyncio.run(RtlReceiver("0", "19.7", 2).spectrum(87_500, 108_000, 5))
     assert points == [(87_300, -40.0), (87_325, -39.5), (87_350, -38.0)]
     assert args.read_text() == "-f 87300000:108200000:25000 -i 5 -1 -c 20% -d 0 -g 19.7 -p 2 -"
+    assert RtlReceiver("0", "19.7")._tuner("auto") == ["-d", "0"]
+    assert RtlReceiver("0")._tuner("10") == ["-d", "0", "-g", "10"]
     # Как настоящая rtl_power: сначала причина, потом сводка
     tool("rtl_power", "print('No supported devices found.', *range(12), sep='\\n', file=sys.stderr); sys.exit(1)")
     with pytest.raises(ReceiverError, match=r"код 1\. No supported devices found\.$"):

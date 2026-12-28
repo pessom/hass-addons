@@ -27,6 +27,7 @@ class ScanStep:
     step_khz: int = 100
     threshold_db: float = 8.0
     integrate: float = 5.0
+    gain: str | None = None  # None: усиление из настроек аддона
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,7 @@ class RdsStep:
     dwell: float = 30.0
     skip_silent: float = 10.0
     charset: str = "auto"
+    gain: str | None = None
 
 
 @dataclass(frozen=True)
@@ -42,6 +44,7 @@ class WatchStep:
     stations: str | tuple[int, ...] = "saved"
     dwell: float = 20.0
     charset: str = "auto"
+    gain: str | None = None
 
 
 Step = ScanStep | RdsStep | WatchStep
@@ -117,6 +120,13 @@ def _charset(value: Any) -> str:
     return value
 
 
+def _gain(raw: dict[str, Any]) -> str | None:
+    value = raw.get("gain")
+    if value is None or value == "auto":
+        return value
+    return f"{_number(raw, 'gain', 0, 0, 50):g}"
+
+
 def _parse_step(raw: Any) -> Step:
     if isinstance(raw, str):
         raw = {raw: None}
@@ -124,7 +134,7 @@ def _parse_step(raw: Any) -> Step:
         raise ConfigError("шаг должен иметь вид «- scan: {...}», «- rds: {...}» или «- watch: {...}»")
     kind, params = next(iter(raw.items()))
     if kind == "scan":
-        p = _mapping(params, {"from", "to", "step_khz", "threshold_db", "integrate"}, "scan")
+        p = _mapping(params, {"from", "to", "step_khz", "threshold_db", "integrate", "gain"}, "scan")
         start, end = parse_mhz(p.get("from", 87.5)), parse_mhz(p.get("to", 108.0))
         if start >= end:
             raise ConfigError("scan: from должно быть меньше to")
@@ -136,23 +146,26 @@ def _parse_step(raw: Any) -> Step:
             step_khz=int(_number(p, "step_khz", 100, 50, 200)),
             threshold_db=float(_number(p, "threshold_db", 8, 1, 60)),
             integrate=integrate,
+            gain=_gain(p),
         )
     if kind == "rds":
-        p = _mapping(params, {"stations", "dwell", "skip_silent", "charset"}, "rds")
+        p = _mapping(params, {"stations", "dwell", "skip_silent", "charset", "gain"}, "rds")
         return RdsStep(
             _stations(p.get("stations", "found"), ("found", "saved")),
             parse_duration(p.get("dwell", 30)),
             parse_duration(p.get("skip_silent", 10)),
             _charset(p.get("charset", "auto")),
+            _gain(p),
         )
     if kind == "watch":
-        p = _mapping(params, {"stations", "mode", "dwell", "charset"}, "watch")
+        p = _mapping(params, {"stations", "mode", "dwell", "charset", "gain"}, "watch")
         if p.get("mode", "rotate") != "rotate":
             raise ConfigError("watch: пока поддерживается только mode: rotate")
         return WatchStep(
             _stations(p.get("stations", "saved"), ("found", "saved")),
             parse_duration(p.get("dwell", 20)),
             _charset(p.get("charset", "auto")),
+            _gain(p),
         )
     raise ConfigError(f"неизвестный шаг: {kind!r}")
 

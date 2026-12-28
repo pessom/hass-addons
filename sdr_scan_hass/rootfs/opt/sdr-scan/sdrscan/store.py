@@ -30,14 +30,27 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(_SCHEMA)
-        # Базы версии 0.1.0-ha1 ещё не хранят качество приёма.
-        if "quality" not in {r["name"] for r in self.db.execute("PRAGMA table_info(stations)")}:
-            self.db.execute("ALTER TABLE stations ADD COLUMN quality INTEGER")
+        self._upgrade()
         # Запуски, оборванные остановкой приложения.
         self.db.execute(
             "UPDATE runs SET status='interrupted', finished=? WHERE status IN ('queued','running')",
             (time.time(),),
         )
+
+    def _upgrade(self) -> None:
+        """Добавляет столбцы, которых не было в базах прежних версий."""
+        def add(table: str, column: str, kind: str) -> bool:
+            if column in {r["name"] for r in self.db.execute(f"PRAGMA table_info({table})")}:
+                return False
+            self.db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+            return True
+
+        add("stations", "quality", "INTEGER")
+        add("stations", "partial_text", "TEXT")
+        add("messages", "confirmed", "INTEGER NOT NULL DEFAULT 0")
+        if add("stations", "partial_name", "TEXT"):
+            # Раньше названия принимались с первого раза, поэтому ждут подтверждения.
+            self.db.execute("UPDATE stations SET partial_name=name, name=NULL")
 
     def close(self) -> None:
         self.db.close()
@@ -87,16 +100,20 @@ class Store:
     def update_quality(self, khz: int, quality: int) -> None:
         self.db.execute("UPDATE stations SET quality=? WHERE khz=?", (quality, khz))
 
+    def update_partial(self, khz: int, name: str | None, text: str | None) -> None:
+        """Обрывки, принятые вместо полных названия и текста."""
+        self.db.execute("UPDATE stations SET partial_name=?, partial_text=? WHERE khz=?", (name, text, khz))
+
     def add_message(self, run_id: int, khz: int, event: Event) -> None:
         self.db.execute(
-            "INSERT INTO messages (ts, run_id, khz, kind, text, artist, title, raw) VALUES (?,?,?,?,?,?,?,?)",
-            (time.time(), run_id, khz, event.kind, event.text, event.artist, event.title, event.raw),
+            "INSERT INTO messages (ts, run_id, khz, kind, text, artist, title, raw, confirmed) VALUES (?,?,?,?,?,?,?,?,?)",
+            (time.time(), run_id, khz, event.kind, event.text, event.artist, event.title, event.raw, event.confirmed),
         )
 
     def stations(self) -> list[dict[str, Any]]:
         return self._all(
             "SELECT s.*, (SELECT text FROM messages m WHERE m.khz=s.khz AND m.kind IN ('text','track') "
-            "ORDER BY m.id DESC LIMIT 1) AS last_text FROM stations s ORDER BY khz"
+            "AND m.confirmed=1 ORDER BY m.id DESC LIMIT 1) AS last_text FROM stations s ORDER BY khz"
         )
 
     def messages(

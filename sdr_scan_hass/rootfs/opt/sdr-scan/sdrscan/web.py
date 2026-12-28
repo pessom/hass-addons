@@ -36,7 +36,7 @@ async def index(_: web.Request) -> web.FileResponse:
 
 async def status(request: web.Request) -> web.Response:
     app = request.app[APP]
-    return web.json_response({"config_error": app.config_error, "jobs": app.job_list()})
+    return web.json_response({"config_error": app.config_error, "current": app.current(), "jobs": app.job_list()})
 
 
 async def stations(request: web.Request) -> web.Response:
@@ -57,6 +57,10 @@ async def messages(request: web.Request) -> web.Response:
 
 async def runs(request: web.Request) -> web.Response:
     return web.json_response(request.app[APP].store.runs(_integer(request, "limit", 50, 1, 500) or 50))
+
+
+async def journal(request: web.Request) -> web.Response:
+    return web.json_response(list(request.app[APP].log_buffer.records))
 
 
 async def start_job(request: web.Request) -> web.Response:
@@ -103,6 +107,7 @@ def create_web(app: App, allow: frozenset[str] = frozenset()) -> web.Application
     server.router.add_get("/api/stations", stations)
     server.router.add_get("/api/messages", messages)
     server.router.add_get("/api/runs", runs)
+    server.router.add_get("/api/log", journal)
     server.router.add_post("/api/jobs/{name}/start", start_job)
     server.router.add_post("/api/jobs/{name}/stop", stop_job)
     server.router.add_post("/api/reload", reload_jobs)

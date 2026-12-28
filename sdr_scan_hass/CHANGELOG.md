@@ -1,5 +1,11 @@
 <!-- https://developers.home-assistant.io/docs/add-ons/presentation#keeping-a-changelog -->
 
+## 0.1.0-ha2
+
+- Current activity on the page: job, step, station, time left, RDS reception quality and the name and text as they are being received
+- Log on the page, with a summary for every station visited
+- Station code (PI) and RDS reception quality in the list of stations
+
 ## 0.1.0-ha1
 
 - First release: job scheduler for RTL-SDR dongles, including RTL-SDR Blog V4

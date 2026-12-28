@@ -76,6 +76,16 @@ jobs:
       - rds: {dwell: 30s}
 ```
 
+## Reception quality
+
+While a job is running, the page shows the RDS reception quality: the share of
+RDS blocks received during the last 15 seconds. The name needs four intact
+blocks and a radio text up to 32, so with low quality only parts of them arrive;
+missing characters are shown as dots. Move the antenna or change `gain` and
+compare the numbers.
+
+The page also shows the last 500 log lines since the add-on was started.
+
 ## Data
 
 The history is a SQLite database in the add-on data. It survives restarts and

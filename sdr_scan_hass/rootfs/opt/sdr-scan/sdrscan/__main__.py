@@ -39,6 +39,7 @@ async def serve(args: argparse.Namespace) -> None:
     receiver = SimulatedReceiver() if args.simulate else RtlReceiver(args.device, args.gain, args.ppm)
     engine = Engine(receiver, store)
     app = App(engine, store, args.jobs, args.history_days)
+    logging.getLogger().addHandler(app.log_buffer)
     app.reload()
 
     runner = web.AppRunner(create_web(app, frozenset(args.allow)), access_log=None)

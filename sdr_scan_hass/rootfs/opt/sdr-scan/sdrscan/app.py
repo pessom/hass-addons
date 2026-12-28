@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
+from collections import deque
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -15,8 +17,23 @@ from .store import Store
 log = logging.getLogger(__name__)
 
 
+class LogBuffer(logging.Handler):
+    """Последние записи журнала для показа на странице."""
+
+    def __init__(self, size: int = 500) -> None:
+        super().__init__()
+        self.records: deque[dict[str, Any]] = deque(maxlen=size)
+        self._next = 1
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.records.append(
+            {"id": self._next, "ts": record.created, "level": record.levelname, "text": record.getMessage()})
+        self._next += 1
+
+
 class App:
     def __init__(self, engine: Engine, store: Store, jobs_path: Path, history_days: int = 180) -> None:
+        self.log_buffer = LogBuffer()
         self.engine, self.store = engine, store
         self.jobs_path, self.history_days = jobs_path, history_days
         self.jobs: dict[str, Job] = {}
@@ -60,6 +77,26 @@ class App:
             if current.date() != minute.date():
                 self.store.purge(self.history_days)
             minute = current
+
+    def current(self) -> dict[str, Any] | None:
+        """Что делает работающая джоба прямо сейчас."""
+        run = self.engine.current
+        if run is None:
+            return None
+        result: dict[str, Any] = {
+            "job": run.job.name, "detail": run.detail, "started": run.started,
+            "step": run.step, "steps": len(run.job.steps), "listening": None,
+            "left": None if run.deadline is None else max(0, run.deadline - asyncio.get_running_loop().time()),
+        }
+        if now := run.listening:
+            name, text = now.parser.partial()
+            result["listening"] = {
+                "khz": now.khz, "number": now.number, "total": now.total,
+                "left": None if now.until is None else max(0, now.until - time.time()),
+                "quality": now.meter.percent(), "pi": now.parser.pi,
+                "name": now.parser.ps or name, "program": now.parser.program, "text": text,
+            }
+        return result
 
     def job_list(self) -> list[dict[str, Any]]:
         now, result = datetime.now(), []

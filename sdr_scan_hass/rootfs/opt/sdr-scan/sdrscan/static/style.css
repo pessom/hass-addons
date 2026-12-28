@@ -21,4 +21,12 @@ th { color: var(--muted); font-weight: 500; font-size: 13px; white-space: nowrap
 button, select { font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; }
 button { cursor: pointer; color: var(--accent); }
 button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; }
+#now-title { margin: 0; }
+progress { width: 100%; margin: 10px 0; accent-color: var(--accent); }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
+dt { color: var(--muted); }
+dd { margin: 0; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+#log { max-height: 320px; overflow: auto; }
+#log div { white-space: pre-wrap; overflow-wrap: anywhere; }
 #more { margin-top: 10px; }

@@ -9,7 +9,7 @@ from contextlib import aclosing
 from dataclasses import dataclass, field
 
 from .config import Job, RdsStep, ScanStep, WatchStep
-from .rds import Event, RdsParser
+from .rds import Event, Meter, RdsParser
 from .receiver import Receiver, ReceiverError
 from .spectrum import find_stations
 from .store import Store
@@ -18,10 +18,24 @@ log = logging.getLogger(__name__)
 
 REPEAT_SECONDS = 600.0  # тот же текст позже этого срока считается новым появлением
 WATCH_ATTEMPTS = 5
+QUALITY_SAVE_SECONDS = 10.0
+KINDS = {"text": "текст", "track": "песня", "name": "название", "traffic": "трафик", "program": "тип программы"}
 
 
 class JobError(RuntimeError):
     pass
+
+
+@dataclass
+class Listening:
+    """Что происходит на текущей станции, для показа на странице."""
+
+    khz: int
+    number: int
+    total: int
+    parser: RdsParser
+    meter: Meter
+    until: float | None  # время Unix; None - слушаем без ограничения
 
 
 @dataclass(eq=False)
@@ -34,6 +48,9 @@ class Run:
     task: asyncio.Task[None] | None = None
     cancel_reason: str | None = None  # stopped | preempted | interrupted
     found: list[int] = field(default_factory=list)
+    started: float | None = None
+    step: int = 0
+    listening: Listening | None = None
 
     def cancel(self, reason: str) -> None:
         # Повторная отмена могла бы прервать освобождение приёмника.
@@ -54,8 +71,6 @@ class Recorder:
 
     def record(self, khz: int, event: Event) -> None:
         mode = self.run.job.save
-        if mode == "none":
-            return
         now, key = time.monotonic(), (khz, event.kind, event.text)
         last = self.seen.get(key)
         self.seen[key] = now
@@ -63,9 +78,11 @@ class Recorder:
             self.seen = {k: t for k, t in self.seen.items() if now - t < REPEAT_SECONDS}
         # Программа и трафик приходят только при смене, их повтор всегда осмыслен.
         repeats = event.kind in ("text", "track", "name")
-        if mode == "change" and repeats and last is not None and now - last < REPEAT_SECONDS:
+        if mode != "all" and repeats and last is not None and now - last < REPEAT_SECONDS:
             return
-        self.store.add_message(self.run.id, khz, event)
+        log.info("%.1f МГц, %s: %s", khz / 1000, KINDS[event.kind], event.text)
+        if mode != "none":
+            self.store.add_message(self.run.id, khz, event)
 
 
 class Engine:
@@ -124,7 +141,7 @@ class Engine:
         elif run.deadline is not None and loop.time() >= run.deadline:
             self.store.update_run(run.id, "done")
             return
-        run.cancel_reason, run.found, run.detail = None, [], ""
+        run.cancel_reason, run.found, run.detail, run.started = None, [], "", time.time()
         self.store.update_run(run.id, "running")
         log.info("джоба %s: старт (%s)", run.job.name, run.origin)
         self.current = run
@@ -139,7 +156,7 @@ class Engine:
             status, error = "failed", str(exception) or type(exception).__name__
             expected = isinstance(exception, (JobError, ReceiverError))
             log.error("джоба %s: %s", run.job.name, error, exc_info=None if expected else exception)
-        run.task, run.detail = None, ""
+        run.task, run.detail, run.listening = None, "", None
         if status == "preempted":
             # Вернётся в очередь и начнётся заново, срок duration при этом не продлевается.
             self.queue.append(run)
@@ -151,7 +168,7 @@ class Engine:
         recorder = Recorder(self.store, run)
         try:
             async with asyncio.timeout_at(run.deadline) as limit:
-                for step in run.job.steps:
+                for run.step, step in enumerate(run.job.steps, 1):
                     if isinstance(step, ScanStep):
                         await self._scan(run, step)
                     elif isinstance(step, RdsStep):
@@ -176,23 +193,47 @@ class Engine:
 
     async def _scan(self, run: Run, step: ScanStep) -> None:
         run.detail = f"сканирование {step.start_khz / 1000:.1f}-{step.end_khz / 1000:.1f} МГц"
+        log.info("джоба %s: %s", run.job.name, run.detail)
         spectrum = await self.receiver.spectrum(step.start_khz, step.end_khz, step.integrate)
         found = find_stations(spectrum, step.start_khz, step.end_khz, step.step_khz, step.threshold_db)
         run.found = [khz for khz, _ in found]
-        log.info("найдено станций: %d", len(found))
+        log.info("найдено станций: %d (%s)", len(found), ", ".join(f"{khz / 1000:.1f}" for khz in run.found))
         if run.job.save != "none":
             self.store.save_scan(step.start_khz, step.end_khz, found)
 
     async def _listen(
         self, run: Run, khz: int, parser: RdsParser, recorder: Recorder,
-        dwell: float | None, skip_silent: float | None = None,
+        dwell: float | None, skip_silent: float | None = None, number: int = 1, total: int = 1,
+    ) -> int | None:
+        """Слушает станцию dwell секунд и возвращает качество приёма в процентах.
+
+        Без RDS уходит раньше, через skip_silent.
+        """
+        meter = Meter()
+        run.listening = Listening(khz, number, total, parser, meter, time.time() + dwell if dwell else None)
+        try:
+            await self._receive(run, khz, parser, recorder, meter, dwell, skip_silent)
+        finally:
+            run.listening = None
+            quality = self._save_quality(run, khz, meter)
+        return quality
+
+    def _save_quality(self, run: Run, khz: int, meter: Meter) -> int | None:
+        quality = meter.percent()
+        if quality is not None and run.job.save != "none":
+            self.store.update_quality(khz, quality)
+        return quality
+
+    async def _receive(
+        self, run: Run, khz: int, parser: RdsParser, recorder: Recorder, meter: Meter,
+        dwell: float | None, skip_silent: float | None,
     ) -> None:
-        """Слушает станцию dwell секунд. Без RDS уходит раньше, через skip_silent."""
         loop = asyncio.get_running_loop()
         parser.restart()
         end = loop.time() + dwell if dwell else None
         silent_end = loop.time() + skip_silent if skip_silent else None
         known: tuple[str | None, ...] = ()
+        next_save = loop.time() + QUALITY_SAVE_SECONDS
         async with aclosing(self.receiver.rds(khz)) as groups:
             while True:
                 limits = [t for t in (end, silent_end) if t is not None]
@@ -204,6 +245,10 @@ class Engine:
                         raise
                     return
                 silent_end = None
+                meter.feed(group)
+                if loop.time() >= next_save:
+                    next_save = loop.time() + QUALITY_SAVE_SECONDS
+                    self._save_quality(run, khz, meter)
                 for event in parser.feed(group):
                     recorder.record(khz, event)
                 state = (parser.pi, parser.ps, parser.program)
@@ -217,7 +262,19 @@ class Engine:
         stations = self._resolve(run, step.stations)
         for number, khz in enumerate(stations, 1):
             run.detail = f"RDS {khz / 1000:.1f} МГц ({number}/{len(stations)})"
-            await self._listen(run, khz, RdsParser(step.charset), recorder, step.dwell, step.skip_silent)
+            parser = RdsParser(step.charset)
+            log.info("%s: слушаю", run.detail)
+            quality = await self._listen(
+                run, khz, parser, recorder, step.dwell, step.skip_silent, number, len(stations)
+            )
+            if parser.pi is None:
+                log.info("%.1f МГц: RDS не обнаружен", khz / 1000)
+                continue
+            name, text = parser.partial()
+            log.info(
+                "%.1f МГц: качество RDS %s%%, код %s, название: %s, текст: %s",
+                khz / 1000, "?" if quality is None else quality, parser.pi, parser.ps or name or "нет", text or "нет",
+            )
 
     async def _watch(self, run: Run, step: WatchStep, recorder: Recorder) -> None:
         stations = self._resolve(run, step.stations)
@@ -225,12 +282,13 @@ class Engine:
         dwell = step.dwell if len(stations) > 1 else None  # одну станцию слушаем непрерывно
         loop = asyncio.get_running_loop()
         failures = 0
+        log.info("слежение: %s МГц", ", ".join(f"{khz / 1000:.1f}" for khz in stations))
         while True:
-            for khz in stations:
+            for number, khz in enumerate(stations, 1):
                 run.detail = f"слежение {khz / 1000:.1f} МГц"
                 started = loop.time()
                 try:
-                    await self._listen(run, khz, parsers[khz], recorder, dwell)
+                    await self._listen(run, khz, parsers[khz], recorder, dwell, None, number, len(stations))
                     failures = 0
                 except ReceiverError as e:
                     # Долгая успешная работа перед сбоем обнуляет счётчик.

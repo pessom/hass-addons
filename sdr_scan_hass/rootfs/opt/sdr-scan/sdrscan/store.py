@@ -30,6 +30,9 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(_SCHEMA)
+        # Базы версии 0.1.0-ha1 ещё не хранят качество приёма.
+        if "quality" not in {r["name"] for r in self.db.execute("PRAGMA table_info(stations)")}:
+            self.db.execute("ALTER TABLE stations ADD COLUMN quality INTEGER")
         # Запуски, оборванные остановкой приложения.
         self.db.execute(
             "UPDATE runs SET status='interrupted', finished=? WHERE status IN ('queued','running')",
@@ -80,6 +83,9 @@ class Store:
             "program=COALESCE(excluded.program,program), last_seen=excluded.last_seen",
             (khz, pi, name, program, now, now),
         )
+
+    def update_quality(self, khz: int, quality: int) -> None:
+        self.db.execute("UPDATE stations SET quality=? WHERE khz=?", (quality, khz))
 
     def add_message(self, run_id: int, khz: int, event: Event) -> None:
         self.db.execute(

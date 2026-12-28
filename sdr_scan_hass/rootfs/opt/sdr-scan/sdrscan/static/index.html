@@ -10,11 +10,22 @@
 <header><h1>SDR Scan</h1><button id="reload" type="button">Перечитать jobs.yaml</button></header>
 <p id="error" role="alert" hidden></p>
 <main>
+<section><h2>Сейчас</h2>
+<p id="now-title" aria-live="polite">Загрузка…</p>
+<div id="now" hidden>
+<progress id="now-progress" max="1" aria-label="Ход обхода станций"></progress>
+<dl>
+<dt>Качество RDS</dt><dd><meter id="now-quality" min="0" max="100" low="40" high="75" optimum="100"></meter> <span id="now-percent"></span></dd>
+<dt>Код станции</dt><dd id="now-pi"></dd>
+<dt>Тип</dt><dd id="now-program"></dd>
+<dt>Название</dt><dd id="now-name" class="mono"></dd>
+<dt>Текст</dt><dd id="now-text" class="mono"></dd>
+</dl></div></section>
 <section><h2>Джобы</h2><div class="scroll"><table>
 <thead><tr><th>Имя</th><th>Расписание</th><th>Следующий запуск</th><th>Состояние</th><th></th></tr></thead>
 <tbody id="jobs"></tbody></table></div></section>
 <section><h2>Станции</h2><div class="scroll"><table>
-<thead><tr><th>МГц</th><th>Название</th><th>Тип</th><th>Уровень</th><th>Последний текст</th><th>Принята</th></tr></thead>
+<thead><tr><th>МГц</th><th>Код</th><th>Название</th><th>Тип</th><th>Уровень</th><th>Качество RDS</th><th>Последний текст</th><th>Принята</th></tr></thead>
 <tbody id="stations"></tbody></table></div></section>
 <section><h2>История</h2>
 <div class="filters">
@@ -31,6 +42,7 @@
 <section><h2>Запуски</h2><div class="scroll"><table>
 <thead><tr><th>Джоба</th><th>Причина</th><th>Начало</th><th>Конец</th><th>Результат</th></tr></thead>
 <tbody id="runs"></tbody></table></div></section>
+<section><h2>Журнал</h2><div id="log" class="mono" tabindex="0" role="log" aria-label="Журнал"></div></section>
 </main>
 <script src="static/app.js"></script>
 </body>

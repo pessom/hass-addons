@@ -194,7 +194,7 @@ class SimulatedReceiver:
             if station is None:
                 continue
             pi, name, program, songs = station
-            yield {"pi": pi, "ps": name, "prog_type": program, "ta": False}
+            yield {"pi": pi, "raw_data": f"{pi[2:]} 4000 0000 0000", "ps": name, "prog_type": program, "ta": False}
             if songs:
                 artist, title = songs[turn // 20 % len(songs)]
                 yield {"pi": pi, "radiotext": f"{artist} - {title}", "radiotext_plus": {

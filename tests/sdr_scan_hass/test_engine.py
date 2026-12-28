@@ -1,4 +1,6 @@
 import asyncio
+import logging
+import sqlite3
 from contextlib import suppress
 
 import pytest
@@ -149,6 +151,44 @@ def test_restart_marks_unfinished_runs(tmp_path):
     assert Store(tmp_path / "db").runs()[0]["status"] == "interrupted"
 
 
+def test_old_database_is_upgraded(tmp_path):
+    db = sqlite3.connect(tmp_path / "db")
+    db.execute("CREATE TABLE stations (khz INTEGER PRIMARY KEY, pi TEXT, name TEXT, program TEXT, level REAL, "
+               "first_seen REAL NOT NULL, last_seen REAL NOT NULL, in_last_scan INTEGER NOT NULL DEFAULT 0)")
+    db.execute("INSERT INTO stations VALUES (88500, '0x1', 'A', 'Pop', 19.8, 1, 1, 1)")
+    db.commit()
+    db.close()
+    for _ in range(2):
+        store = Store(tmp_path / "db")
+        store.update_quality(88_500, 42)
+        assert store.stations()[0]["quality"] == 42 and store.saved_stations() == [88_500]
+        store.close()
+
+
+def test_current_activity_and_log(tmp_path):
+    async def body(engine, store, radio, jobs):
+        app = App(engine, store, tmp_path / "none")
+        logger = logging.getLogger("sdrscan")
+        logger.setLevel(logging.INFO)
+        logger.addHandler(app.log_buffer)
+        try:
+            assert app.current() is None
+            engine.submit(jobs["watch"], "manual")
+            await until(lambda: (c := app.current()) and c["listening"] and c["listening"]["pi"])
+            now = app.current()
+            assert (now["job"], now["step"], now["steps"], now["listening"]["total"]) == ("watch", 1, 1, 2)
+            assert now["listening"]["left"] <= 0.05 and now["listening"]["quality"] is None
+            await until(lambda: any("песня" in r["text"] for r in app.log_buffer.records))
+            engine.stop("watch")
+            await until(lambda: engine.current is None)
+            assert app.current() is None
+            ids = [r["id"] for r in app.log_buffer.records]
+            assert ids == sorted(set(ids))
+        finally:
+            logger.removeHandler(app.log_buffer)
+    scenario(body)
+
+
 def test_web(tmp_path):
     path = tmp_path / "jobs.yaml"
     path.write_text(JOBS)
@@ -162,6 +202,7 @@ def test_web(tmp_path):
             page = await c.get("/")
             assert page.status == 200 and "script-src 'self'" in page.headers["Content-Security-Policy"]
             assert (await c.get("/static/app.js")).status == 200
+            assert (await c.get("/api/log")).status == 200
             assert (await c.post("/api/jobs/survey/start")).status == 403
             assert (await c.post("/api/jobs/survey/start", headers=header)).status == 200
             assert (await c.post("/api/jobs/survey/start", headers=header)).status == 409

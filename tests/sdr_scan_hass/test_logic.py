@@ -5,7 +5,8 @@ import pytest
 
 from sdrscan.config import ConfigError, load_jobs, parse_duration, parse_jobs
 from sdrscan.cron import Cron
-from sdrscan.rds import RdsParser
+from sdrscan import rds
+from sdrscan.rds import Meter, RdsParser
 from sdrscan.spectrum import find_stations, parse_rtl_power
 
 ROOT = Path(__file__).parents[2]
@@ -107,6 +108,35 @@ def test_parser_reports_only_changes_and_running_items():
     tags = [{"content-type": "item.title", "data": "Song"}]
     assert p.feed({"radiotext_plus": {"item_running": False, "tags": tags}}) == []
     assert p.feed({"radiotext_plus": {"item_running": True, "tags": tags}})[0].title == "Song"
+
+
+def test_partial_name_and_text():
+    p = RdsParser()
+    assert p.partial() == ("", "")
+    p.feed({"raw_data": "7201 0408 E0E0 524F"})
+    p.feed({"raw_data": "7201 040B E0E0 464D"})
+    p.feed({"raw_data": "7201 2140 4E6F ----"})
+    p.feed({"raw_data": "7201 2141 2D20 460D"})
+    assert p.partial() == ("RO····FM", "No··- F")
+    p.restart()
+    p.feed({"raw_data": "7201 0408 E0E0 D0C0"})
+    p.feed({"raw_data": "7201 0409 E0E0 C4C8"})
+    assert p.partial() == ("РАДИ····", "")
+
+
+def test_meter(monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(rds.time, "monotonic", lambda: now[0])
+    m = Meter()
+    assert m.percent() is None
+    for _ in range(int(20 * 11.42)):  # полный поток, половина блоков потеряна
+        now[0] += 1 / 11.42
+        m.feed({"raw_data": "7201 0408 ---- ----"})
+    assert 48 <= m.percent() <= 52
+    now[0] += 7.5  # синхронизация потеряна
+    assert 23 <= m.percent() <= 27
+    now[0] += 20
+    assert m.percent() == 0
 
 
 def test_lost_block_leaves_text_as_is():

@@ -7,6 +7,7 @@ const ORIGINS = { schedule: "по расписанию", manual: "вручную
 const KINDS = { track: "песня", text: "текст", name: "название", traffic: "трафик", program: "тип программы" };
 let messages = [];
 let extended = false;
+let busy = false;
 
 const time = (ts) => ts ? new Date(ts * 1000).toLocaleString("ru", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "—";
 const mhz = (khz) => (khz / 1000).toFixed(khz % 100 ? 2 : 1);
@@ -21,9 +22,50 @@ function fill(id, rows, empty) {
   const list = rows.map((cells) => { const tr = document.createElement("tr"); tr.append(...cells); return tr; });
   if (!list.length) {
     const tr = document.createElement("tr"), td = cell(empty, "muted");
-    td.colSpan = 6; tr.append(td); list.push(tr);
+    td.colSpan = 8; tr.append(td); list.push(tr);
   }
   $(id).replaceChildren(...list);
+}
+const percent = (q) => q === null || q === undefined ? "—" : `${q}%`;
+function duration(seconds) {
+  const s = Math.round(seconds), pad = (n) => String(n).padStart(2, "0");
+  return s >= 3600 ? `${Math.floor(s / 3600)}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}` : `${Math.floor(s / 60)}:${pad(s % 60)}`;
+}
+function renderNow(status) {
+  const c = status.current, l = c && c.listening;
+  $("now").hidden = !l;
+  if (!c) {
+    const next = status.jobs.filter((j) => j.next).sort((a, b) => a.next - b.next)[0];
+    $("now-title").textContent = next ? `Ничего не запущено. Следующая джоба: ${next.name}, ${time(next.next)}` : "Ничего не запущено";
+    return;
+  }
+  const parts = [c.job, `шаг ${c.step} из ${c.steps}`, c.detail, `идёт ${duration(Math.max(0, Date.now() / 1000 - c.started))}`];
+  if (l && l.left !== null) parts.push(`на станции ещё ${duration(l.left)}`);
+  if (c.left !== null) parts.push(`до конца ${duration(c.left)}`);
+  $("now-title").textContent = parts.filter(Boolean).join(" · ");
+  if (!l) return;
+  $("now-progress").hidden = l.total < 2;
+  $("now-progress").value = l.number / l.total;
+  $("now-quality").value = l.quality ?? 0;
+  $("now-percent").textContent = l.quality === null ? "измеряется" : l.pi ? percent(l.quality) : `${percent(l.quality)}, RDS пока не найден`;
+  $("now-pi").textContent = l.pi || "—";
+  $("now-program").textContent = l.program || "—";
+  $("now-name").textContent = l.name || "—";
+  $("now-text").textContent = l.text || "—";
+}
+let lastLog = 0;
+function renderLog(records) {
+  const box = $("log"), newest = records.length ? records[records.length - 1].id : 0;
+  if (newest === lastLog) return;
+  const follow = !lastLog || box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  lastLog = newest;
+  box.replaceChildren(...records.map((r) => {
+    const line = document.createElement("div");
+    line.textContent = `${time(r.ts)}  ${r.text}`;
+    if (r.level === "ERROR" || r.level === "WARNING") line.className = "bad";
+    return line;
+  }));
+  if (follow) box.scrollTop = box.scrollHeight;
 }
 async function get(path) {
   const r = await fetch(path);
@@ -66,14 +108,17 @@ async function loadMessages(more) {
 }
 async function refresh() {
   try {
-    const [status, stations, runs] = await Promise.all([get("api/status"), get("api/stations"), get("api/runs?limit=20")]);
+    const [status, stations, runs, log] = await Promise.all([get("api/status"), get("api/stations"), get("api/runs?limit=20"), get("api/log")]);
     showError(status.config_error && `Ошибка в jobs.yaml: ${status.config_error}`);
+    renderNow(status);
+    renderLog(log);
+    busy = Boolean(status.current);
     fill("jobs", status.jobs.map((j) => [
       cell(j.name), cell(j.enabled ? j.schedule || "вручную" : "выключена", "num"), cell(time(j.next), "num"),
       cell(j.detail || STATES[j.state]), cell(jobButton(j)),
     ]), "Джоб нет, добавьте их в jobs.yaml");
     fill("stations", stations.map((s) => [
-      cell(mhz(s.khz), "num"), cell(s.name), cell(s.program), cell(s.level === null ? null : `${s.level} дБ`, "num"),
+      cell(mhz(s.khz), "num"), cell(s.pi, "num"), cell(s.name), cell(s.program), cell(s.level === null ? null : `${s.level} дБ`, "num"), cell(percent(s.quality), "num"),
       cell(s.last_text), cell(time(s.last_seen), "num"),
     ]), "Станций пока нет, запустите джобу со сканированием");
     fill("runs", runs.map((r) => [
@@ -94,4 +139,4 @@ $("khz").addEventListener("change", change);
 $("kinds").addEventListener("change", change);
 $("more").addEventListener("click", () => loadMessages(true).catch((e) => showError(e.message)));
 $("reload").addEventListener("click", () => post("api/reload"));
-(async function poll() { if (!document.hidden) await refresh(); setTimeout(poll, 4000); })();
+(async function poll() { if (!document.hidden) await refresh(); setTimeout(poll, busy ? 1500 : 4000); })();

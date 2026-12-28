@@ -7,6 +7,8 @@ cp1251. Поэтому байты собираются ещё и из сырых
 
 from __future__ import annotations
 
+import time
+from collections import deque
 from dataclasses import dataclass
 from typing import Any
 
@@ -29,6 +31,34 @@ def looks_like_cp1251(data: bytes) -> bool:
     cyrillic = [b for b in high if b >= 0xC0 or b in (0xA8, 0xB8)]
     latin = [b for b in data if chr(b).isascii() and chr(b).isalpha()]
     return len(cyrillic) >= 3 and len(cyrillic) >= 0.9 * len(high) and len(cyrillic) > len(latin)
+
+
+class Meter:
+    """Качество приёма: доля принятых блоков RDS за последние секунды.
+
+    Потерянные блоки и потеря синхронизации, когда redsea молчит, снижают её одинаково.
+    """
+
+    BLOCKS_PER_SECOND = 1187.5 / 26
+    WINDOW, WARMUP = 15.0, 1.5
+
+    def __init__(self) -> None:
+        self.started = time.monotonic()
+        self._received: deque[tuple[float, int]] = deque()
+
+    def feed(self, group: dict[str, Any]) -> None:
+        blocks = str(group.get("raw_data") or "").split()
+        self._received.append((time.monotonic(), sum("-" not in b for b in blocks)))
+
+    def percent(self) -> int | None:
+        """None, пока прошло слишком мало времени для оценки."""
+        now = time.monotonic()
+        while self._received and now - self._received[0][0] > self.WINDOW:
+            self._received.popleft()
+        span = min(now - self.started - self.WARMUP, self.WINDOW)
+        if span < 1:
+            return None
+        return min(100, round(100 * sum(n for _, n in self._received) / (span * self.BLOCKS_PER_SECOND)))
 
 
 class _Buffer:
@@ -58,6 +88,19 @@ class _Buffer:
                 break
             result.append(cell)
         return bytes(result).rstrip(b" \x00") or None
+
+    def partial(self, cyrillic: bool) -> str:
+        """То, что уже принято; недостающие символы показаны точками."""
+        cells = self.cells[:self.cells.index(0x0D)] if 0x0D in self.cells else self.cells
+        chars = []
+        for cell in cells:
+            char = "·" if cell is None else bytes([cell]).decode("cp1251" if cyrillic else "ascii", "replace")
+            chars.append(char if char.isprintable() else " ")
+        text = "".join(chars).rstrip("· ")
+        return text + "·" * (len(cells) - len(text)) if text and len(cells) <= 8 else text
+
+    def known(self) -> bytes:
+        return bytes(c for c in self.cells if c is not None)
 
 
 class RdsParser:
@@ -97,6 +140,12 @@ class RdsParser:
         if data and (self.charset == "cp1251" or (self.charset == "auto" and looks_like_cp1251(data))):
             text = data.decode("cp1251", errors="replace")
         return "".join(c if c.isprintable() else " " for c in text).rstrip()
+
+    def partial(self) -> tuple[str, str]:
+        """Название и текст, собранные к этому моменту, возможно, не полностью."""
+        cyrillic = self.charset == "cp1251" or (
+            self.charset == "auto" and looks_like_cp1251(self._ps.known() + self._rt.known()))
+        return self._ps.partial(cyrillic), self._rt.partial(cyrillic)
 
     def _tag(self, data: str) -> str:
         """Метка RT+ приходит в кодировке RDS: берём то же место из исправленного текста."""

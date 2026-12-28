@@ -84,7 +84,7 @@ class App:
         name, text = parser.partial()
         return {
             "khz": station.khz, "quality": station.meter.percent(), "pi": parser.pi,
-            "name": parser.ps or name, "program": parser.program, "text": text,
+            "name": parser.ps or name, "program": parser.program, "text": text or parser.ticker,
         }
 
     def current(self) -> dict[str, Any] | None:

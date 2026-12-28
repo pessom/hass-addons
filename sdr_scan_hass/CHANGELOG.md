@@ -1,5 +1,9 @@
 <!-- https://developers.home-assistant.io/docs/add-ons/presentation#keeping-a-changelog -->
 
+## 0.2.0-ha3
+
+- Scrolling station names, by words or by letters, are assembled into one text and stored in the history as «бегущая строка»; the name shown most often stays the name of the station
+
 ## 0.2.0-ha2
 
 - `gain: best`: the gain with the best RDS reception is measured for every window (about 40 seconds) and remembered for a week; `gain: tune` in a step measures it again

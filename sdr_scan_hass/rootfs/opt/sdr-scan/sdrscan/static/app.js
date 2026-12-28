@@ -4,7 +4,7 @@ const $ = (id) => document.getElementById(id);
 const STATES = { idle: "ожидает", running: "работает", queued: "в очереди" };
 const RESULTS = { queued: "в очереди", running: "работает", done: "готово", failed: "ошибка", stopped: "остановлена", interrupted: "прервана перезапуском" };
 const ORIGINS = { schedule: "по расписанию", manual: "вручную", startup: "при старте" };
-const KINDS = { track: "песня", text: "текст", name: "название", traffic: "трафик", program: "тип программы" };
+const KINDS = { track: "песня", text: "текст", ticker: "бегущая строка", name: "название", traffic: "трафик", program: "тип программы" };
 let messages = [];
 let extended = false;
 let busy = false;

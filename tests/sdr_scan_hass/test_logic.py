@@ -181,17 +181,83 @@ def test_tags_are_taken_from_the_confirmed_text():
     assert all(e.kind != "track" for e in p.feed(group))
 
 
+def show(parser, frames, passes=1, loss=0.0, rnd=None):
+    """Показывает кадры на месте названия и возвращает события названия и бегущей строки."""
+    events = []
+    for frame in frames:
+        for _ in range(passes):
+            for raw in raw_groups("2074", frame, "")[:4]:
+                if not loss or rnd.random() >= loss:
+                    events += parser.feed({"pi": "0x2074", "raw_data": raw})
+    return [(e.kind if e.confirmed else "unsure", e.text) for e in events if e.kind in ("name", "ticker")]
+
+
+def scroll(text, step=1):
+    return [text[i:i + 8] for i in range(0, len(text) - 7, step)]
+
+
 def test_changing_name_is_never_mixed():
-    """Станция чередует названия, часть пакетов теряется."""
-    rnd = random.Random(5)
-    names = ["ACTIVE", "107,4", "102,5"]
-    parser, seen = RdsParser(), set()
-    for turn in range(400):
-        for _ in range(4):
-            for raw in raw_groups("2074", names[turn % 3], "", "cp1251"):
-                if raw.split()[1][0] == "0" and rnd.random() < 0.6:
-                    seen |= {e.text for e in parser.feed({"pi": "0x2074", "raw_data": raw}) if e.kind == "name"}
-    assert seen == set(names)
+    names, texts = ["ACTIVE", "107,4", "102,5"], 0
+    for seed in range(20):
+        parser = RdsParser()
+        events = show(parser, names * 30, 5, 0.1 if seed % 2 else 0.25, random.Random(seed))
+        assert {text for kind, text in events if kind == "name"} <= set(names)
+        tickers = [text for kind, text in events if kind == "ticker"]
+        assert set(tickers) <= {"ACTIVE 107,4 102,5"} and len(tickers) <= 1
+        texts += len(tickers) if seed % 2 else 0
+        assert parser.ps == "ACTIVE" and parser.partial()[0] == ""
+    assert texts == 10  # при умеренных потерях строка собирается всегда
+
+
+def test_long_ticker_by_words():
+    parser, words = RdsParser(), ["MIX FM", "Flower", "In A", "Hurrican", "e", "MIX FM", "Justice"]
+    events = show(parser, words * 3, 3)
+    assert [t for k, t in events if k == "ticker"] == ["MIX FM Flower In A Hurricane MIX FM Justice"]
+    assert parser.ps == "MIX FM"
+
+
+@pytest.mark.parametrize("step", [1, 2, 3])
+@pytest.mark.parametrize("passes", [1, 2])
+def test_ticker_by_letters(step, passes):
+    parser, text = RdsParser(), "KISS FM 88.5 - Artist - Long Song Name"
+    frames = scroll((text + "      ") * 6, step)
+    events = show(parser, frames, passes)
+    assert [t for k, t in events if k == "ticker"] == [text]
+    assert not parser.ps and sum(k == "name" for k, _ in events) <= 1
+
+
+def test_ticker_changes_and_station_name_is_kept():
+    parser = RdsParser()
+    show(parser, ["SUPER FM"], 8)
+    first, second = "SUPER FM now First Artist - One", "SUPER FM now Another - Second Song"
+    events = []
+    for text in (first, second):
+        for _ in range(2):  # строка показана целиком и сменяется названием
+            events += show(parser, scroll(text + "        "))
+            events += show(parser, ["SUPER FM"], 8)
+    assert [t for k, t in events if k == "ticker"] == [first, second]
+    assert parser.ps == "SUPER FM"
+
+
+def test_ticker_survives_errors():
+    """Потери и искажённые символы не должны давать неверный текст."""
+    text, found = "KISS FM 88.5 - Artist - Long Song Name", 0
+    for seed in range(30):
+        rnd, parser = random.Random(seed), RdsParser()
+        frames = scroll((text + "    ") * 12)
+        for index in rnd.sample(range(len(frames)), 12):
+            at = rnd.randrange(8)
+            frames[index] = frames[index][:at] + rnd.choice("#%@") + frames[index][at + 1:]
+        texts = [t for k, t in show(parser, frames, 1, 0.03, rnd) if k == "ticker"]
+        assert all("#" not in t and "%" not in t and "@" not in t for t in texts)
+        found += text in texts
+    assert found >= 20
+
+
+def test_static_name_is_not_a_ticker():
+    parser = RdsParser()
+    assert show(parser, ["ROCK FM"], 200) == [("name", "ROCK FM")]
+    assert show(parser, ["NEWS FM"], 200) == [("name", "NEWS FM")]
 
 
 def test_best_gain_is_remembered_for_similar_windows(monkeypatch):

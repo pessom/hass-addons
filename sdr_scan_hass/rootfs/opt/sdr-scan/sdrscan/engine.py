@@ -22,7 +22,7 @@ WATCH_ATTEMPTS = 5
 QUALITY_SAVE_SECONDS = 10.0
 GAIN_MAX_AGE = 7 * 86400.0  # через неделю усиление подбирается заново
 GAIN_MIN_BLOCKS = 10  # меньше бывает и от шума
-KINDS = {"text": "текст", "track": "песня", "name": "название", "traffic": "трафик", "program": "тип программы"}
+KINDS = {"text": "текст", "track": "песня", "ticker": "бегущая строка", "name": "название", "traffic": "трафик", "program": "тип программы"}
 
 
 def _gain_note(gain: str | None) -> str:
@@ -100,7 +100,7 @@ class Recorder:
         if len(self.seen) > 5000:
             self.seen = {k: t for k, t in self.seen.items() if now - t < REPEAT_SECONDS}
         # Программа и трафик приходят только при смене, их повтор всегда осмыслен.
-        repeats = event.kind in ("text", "track", "name")
+        repeats = event.kind in ("text", "track", "ticker", "name")
         if mode != "all" and repeats and last is not None and now - last < REPEAT_SECONDS:
             return
         log.info(

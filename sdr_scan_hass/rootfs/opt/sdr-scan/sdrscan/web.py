@@ -10,7 +10,7 @@ from aiohttp import web
 from .app import App
 
 STATIC = Path(__file__).parent / "static"
-KINDS = {"text", "track", "name", "traffic", "program"}
+KINDS = {"text", "track", "ticker", "name", "traffic", "program"}
 APP: web.AppKey[App] = web.AppKey("app", App)
 PAGE: web.AppKey[str] = web.AppKey("page", str)
 _HEADERS = {

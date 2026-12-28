@@ -128,8 +128,8 @@ class Store:
 
     def stations(self) -> list[dict[str, Any]]:
         return self._all(
-            "SELECT s.*, (SELECT text FROM messages m WHERE m.khz=s.khz AND m.kind IN ('text','track') "
-            "AND m.confirmed=1 ORDER BY m.id DESC LIMIT 1) AS last_text FROM stations s ORDER BY khz"
+            "SELECT s.*, (SELECT text FROM messages m WHERE m.khz=s.khz AND m.kind IN ('text','track','ticker') "
+            "AND m.confirmed=1 ORDER BY m.kind='ticker', m.id DESC LIMIT 1) AS last_text FROM stations s ORDER BY khz"
         )
 
     def messages(

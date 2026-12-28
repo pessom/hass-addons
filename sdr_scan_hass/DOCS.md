@@ -111,6 +111,11 @@ appears after its second repetition. Data that could not be confirmed is marked
 on the page. Move the antenna or change `gain` and
 compare the numbers.
 
+Some stations scroll a long text through the 8 characters of the name. It is
+assembled when it starts to repeat, or when it ended without losses, and stored as
+«бегущая строка». With many lost packets a word may be missing, so
+the text is marked as not confirmed; scrolling by letters needs good reception.
+
 The page also shows the last 500 log lines since the add-on was started.
 
 ## How it works

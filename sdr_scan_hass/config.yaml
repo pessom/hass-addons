@@ -1,5 +1,5 @@
 ---
-version: 0.2.0-ha2
+version: 0.2.0-ha3
 slug: sdr_scan_hass
 name: SDR Scan
 description: >-

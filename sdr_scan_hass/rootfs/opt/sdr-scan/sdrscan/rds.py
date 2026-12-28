@@ -15,15 +15,17 @@ from collections import deque
 from dataclasses import dataclass
 from typing import Any
 
+from .ticker import HOLD, Ticker
+
 
 @dataclass(frozen=True)
 class Event:
-    kind: str  # text | track | name | traffic | program
+    kind: str  # text | track | ticker | name | traffic | program
     text: str
     artist: str | None = None
     title: str | None = None
     raw: str | None = None  # исходные байты в hex
-    confirmed: bool = True  # False: принято лишь однажды, возможны ошибки
+    confirmed: bool = True  # False: возможны ошибки или пропуски
 
 
 # Таблица символов RDS (IEC 62106), коды 0x80-0xFF. Нижняя половина почти совпадает с ASCII.
@@ -196,12 +198,17 @@ class RdsParser:
         self.ps: str | None = None
         self.program: str | None = None
         self.traffic = False
+        self.ticker: str | None = None  # последняя собранная бегущая строка
+        self._ticker = Ticker()
+        self._name: bytes | None = None
+        self._lines: list[bytes] = []
         self._station_codec: str | None = None
         self.restart()
 
     def restart(self) -> None:
         """Вызывается при повторной настройке на станцию: недособранное неактуально."""
         self._rt, self._ps = _Buffer(64), _Buffer(8, whole=True)
+        self._ticker.interrupt()
         self._ab: int | None = None
         self._held: list[tuple[int, int | None]] = []
         self._text: bytes | None = None
@@ -216,6 +223,9 @@ class RdsParser:
         group, version_b, segment = b2 >> 12, bool(b2 & 0x0800), b2 & 15
         if group == 0:
             self._ps.put((b2 & 3) * 2, b4)
+            self._lines += self._ticker.segment(b2 & 3, b4)
+            if b2 & 3 == 3:
+                self._update_name()
         elif group == 2:
             words = [(segment * 2, b4)] if version_b else [(segment * 4, b3), (segment * 4 + 2, b4)]
             ab = b2 & 0x10
@@ -232,6 +242,19 @@ class RdsParser:
                 self._ab, words, self._held = ab, self._held, []
             for position, word in words:
                 self._rt.put(position, word)
+
+    def _update_name(self) -> None:
+        """Выбирает постоянное название среди всего, что станция показывает на его месте."""
+        ticker, name = self._ticker, self._ps.content()
+        if name and ticker.hold < HOLD and ticker.shifting:
+            name = None  # кадр прокрутки
+        if name:
+            self._lines += ticker.name(name)
+        if ticker.scrolling and self._name and ticker.passes[self._name] < HOLD:
+            del ticker.passes[self._name]  # принято до того, как прокрутка стала заметна
+            self._name, self.ps = None, ""
+        if name or ticker.scrolling:
+            self._name = ticker.station_name(self._name) if ticker.dynamic else name
 
     def _codec(self, data: bytes) -> str | None:
         if self.charset != "auto":
@@ -250,7 +273,9 @@ class RdsParser:
     def partial(self) -> tuple[str, str]:
         """Название и текст, собранные к этому моменту, возможно, не полностью."""
         codec = self._codec(self._ps.known() + self._rt.known())
-        return self._ps.partial(codec), self._rt.partial(codec)
+        # При бегущей строке обрывок названия - случайный её кусок.
+        name = "" if self._ticker.dynamic else self._ps.partial(codec)
+        return name, self._rt.partial(codec)
 
     def unconfirmed_text(self) -> Event | None:
         """Текст, который дошёл целиком, но подтвердить его повтором не удалось."""
@@ -276,11 +301,16 @@ class RdsParser:
         if isinstance(group.get("raw_data"), str):
             self._collect(group["raw_data"])
 
-        if name := self._ps.content():
-            ps = self._decode(name).strip()
+        if self._name:
+            ps = self._decode(self._name).strip()
             if ps and ps != self.ps:
                 self.ps = ps
                 events.append(Event("name", ps))
+        for line in self._lines:
+            if text := self._decode(line).strip():
+                self.ticker = text
+                events.append(Event("ticker", text, raw=line.hex(), confirmed=self._ticker.reliable))
+        self._lines = []
         program = group.get("prog_type")
         if program and self._same_program(program) and program != self.program:
             self.program = program

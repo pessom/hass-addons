@@ -177,14 +177,33 @@ def test_best_gain_is_measured_once():
             return radio.gains
         assert await run("best") == ["30", "20", "40", "35", "35"]
         assert await run("best") == ["35"]
-        radio.shares = {"20": 1.0, "30": 0.3, "40": 0.05, "25": 0.5}
-        assert await run("tune") == ["30", "20", "40", "25", "20"]
+        radio.shares = {"20": 1.0, "30": 0.3, "40": 0.05, "25": 0.5, "15": 0.4}
+        assert await run("tune") == ["30", "20", "40", "25", "15", "20"]
         assert await run("best") == ["20"]
+        radio.shares = {"20": 0, "30": 0.15, "35": 0.25, "40": 0.4, "45": 0.65, "49": 1.0}
+        assert await run("tune") == ["30", "20", "40", "35", "45", "49", "49"]
         radio.shares = {"20": 0, "30": 0, "40": 0}  # RDS нет нигде: без лишней пробы
         assert await run("tune") == ["30", "20", "40", "30"]
         radio.gain = "best"  # из настроек аддона
         radio.shares = {"20": 0.05, "30": 1.0, "40": 0.3, "35": 0.6}
         assert await run("gains") == ["10", "30", "20", "40", "35", "30"]
+    scenario(body)
+
+
+def test_scan_gain():
+    async def body(engine, store, radio, jobs):
+        used, spectrum = [], radio.spectrum
+
+        async def spy(start, end, integrate, gain=None):
+            used.append(gain)
+            return await spectrum(start, end, integrate, gain)
+        radio.spectrum = spy
+        for radio.gain in ("auto", "best"):
+            engine.trial_seconds = 0.02
+            engine.submit(jobs["survey"], "manual")
+            await until(lambda: engine.current)
+            await until(lambda: engine.current is None)
+        assert used == [None, "30"]
     scenario(body)
 
 

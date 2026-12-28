@@ -254,6 +254,31 @@ def test_ticker_survives_errors():
     assert found >= 20
 
 
+def test_station_name_among_words():
+    """Как на 96.4: слова показаны поровну, а приём прерывался на подбор усиления."""
+    parser = RdsParser()
+    show(parser, ["96.40MHz", "VIBER", "ZENITHFM"], 6)
+    parser.restart()
+    show(parser, ["ZENITHFM", "oles oi", "poleis"], 6)
+    parser.restart()
+    show(parser, ["oles oi", "epiti-", "-xies"], 6)
+    assert parser.ps == "ZENITHFM"
+
+
+def test_words_start_as_in_the_radio_text():
+    parser = RdsParser()
+    for raw in raw_groups("2074", "", "MONTE CARLO")[4:] * 2:
+        parser.feed({"pi": "0x2074", "raw_data": raw})
+    events = show(parser, ["CARLO", "MONTE"] * 4, 4)
+    assert [t for k, t in events if k == "ticker"] == ["MONTE CARLO"] and parser.ps == "MONTE"
+
+
+def test_separator_is_not_a_name():
+    parser = RdsParser()
+    assert show(parser, ["********"], 5) == [] and parser.ps is None
+    assert show(parser, ["STUDIO"], 5) == [("name", "STUDIO")]
+
+
 def test_static_name_is_not_a_ticker():
     parser = RdsParser()
     assert show(parser, ["ROCK FM"], 200) == [("name", "ROCK FM")]

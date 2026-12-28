@@ -248,13 +248,16 @@ class RdsParser:
         ticker, name = self._ticker, self._ps.content()
         if name and ticker.hold < HOLD and ticker.shifting:
             name = None  # кадр прокрутки
+        if name and not any(c.isalnum() for c in self._decode(name)):
+            name = None  # «********» и подобные разделители
+        hint = self._text or b""
         if name:
-            self._lines += ticker.name(name)
+            self._lines += ticker.name(name, hint)
         if ticker.scrolling and self._name and ticker.passes[self._name] < HOLD:
             del ticker.passes[self._name]  # принято до того, как прокрутка стала заметна
             self._name, self.ps = None, ""
         if name or ticker.scrolling:
-            self._name = ticker.station_name(self._name) if ticker.dynamic else name
+            self._name = ticker.station_name(self._name, hint) if ticker.dynamic else name
 
     def _codec(self, data: bytes) -> str | None:
         if self.charset != "auto":
@@ -276,6 +279,11 @@ class RdsParser:
         # При бегущей строке обрывок названия - случайный её кусок.
         name = "" if self._ticker.dynamic else self._ps.partial(codec)
         return name, self._rt.partial(codec)
+
+    @property
+    def text(self) -> str:
+        """Последний подтверждённый текст."""
+        return self._decode(self._text).strip() if self._text else ""
 
     def unconfirmed_text(self) -> Event | None:
         """Текст, который дошёл целиком, но подтвердить его повтором не удалось."""

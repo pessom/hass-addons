@@ -69,8 +69,9 @@ All steps accept `gain` (`auto` or 0-50 dB), which replaces the add-on option.
 `rds` and `watch` also accept:
 
 - `best`: before the first visit of a window, 20, 30 and 40 dB and one value in
-  between are tried for 8 seconds each. The one with most RDS data is used and
-  remembered for a week. A `scan` uses `auto` if `best` is set in the options.
+  between are tried for 8 seconds each, and values beyond 20 or 40 dB while the
+  reception improves. The one with most RDS data is used and remembered for a
+  week. A `scan` uses 30 dB if `best` is set in the options.
 - `tune`: the same, but always measured again, e.g. after moving the antenna.
 
 To compare values yourself, survey the same stations several times and look at

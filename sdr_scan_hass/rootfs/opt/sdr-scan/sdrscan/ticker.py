@@ -15,6 +15,7 @@ MIN_SHIFTS = 4  # столько сдвигов подряд отличают п
 SAMPLE = 16  # по повтору такого куска видно, что строка пошла по кругу
 MIN_LENGTH = 12
 MAX_WORDS = 32
+SHORT_HOLD = 40  # если слова в среднем держатся меньше проходов, это бегущая строка, а не смена названия
 HOLD = 5  # столько проходов подряд держится настоящее название, а не кадр прокрутки
 
 
@@ -48,6 +49,8 @@ class Ticker:
         self.passes: Counter[bytes] = Counter()  # сколько проходов показано каждое название
         self.known: set[bytes | tuple[bytes, ...]] = set()
         self.scrolling = self.changing = False
+        self._previous: bytes | None = None
+        self._changes, self._settled = 0, False
         self._complete: deque[bool] = deque(maxlen=40)  # какие проходы приняты целиком
         self.interrupt()
 
@@ -174,17 +177,23 @@ class Ticker:
 
     # --- смена слов ---
 
-    def name(self, name: bytes) -> list[bytes]:
-        """Подтверждённое название. Возвращает строку, если названия пошли по кругу."""
+    def name(self, name: bytes, hint: bytes = b"") -> list[bytes]:
+        """Подтверждённое название. Возвращает строку, если названия пошли по кругу.
+
+        hint - радиотекст станции: он часто начинается с её названия.
+        """
         self.passes[name] += 1
+        if name != self._previous:
+            # Счёт не сбрасывается, когда приём прерывался, например на время подбора усиления.
+            self._previous, self._changes = name, self._changes + 1
+            if self._changes >= 4 and self.passes.total() < SHORT_HOLD * self._changes:
+                self.changing = True
         if len(self.passes) > 500:
             self.passes = Counter(dict(self.passes.most_common(100)))
         words = self._words
         if words and words[-1] == name:
             return []
         words.append(name)
-        if len(words) >= 4 and len(set(words)) >= 2:
-            self.changing = True
         history = list(words)
         for size in range(2, MAX_WORDS + 1):
             # Пропущенное слово легко принять за короткий круг, поэтому ему нужен третий повтор
@@ -200,7 +209,7 @@ class Ticker:
                 if self._repeats_inside(circle):
                     break
                 turns = [tuple(circle[i:] + circle[:i]) for i in range(size)]
-                first = max(turns, key=lambda turn: self._weight(turn[0]))
+                first = max(turns, key=lambda turn: self._weight(turn[0], hint))
                 return self._new(min(turns), _clean(b"".join(word.ljust(SIZE) for word in first)))
         return []
 
@@ -216,15 +225,18 @@ class Ticker:
                     return True
         return False
 
-    def _weight(self, name: bytes) -> int:
-        """Постоянное название показывают чаще остальных, и цифры в нём редки."""
-        return self.passes[name] * (1 if any(0x30 <= byte <= 0x39 for byte in name) else 2)
+    def _weight(self, name: bytes, hint: bytes) -> float:
+        """Постоянное название показывают чаще остальных, обычно заглавными буквами и без цифр."""
+        weight = self.passes[name] * (0.5 if any(0x30 <= byte <= 0x39 for byte in name) else 1.0)
+        return weight * (1.5 if name.isupper() else 1) * (2 if hint.lstrip().startswith(name.strip()) else 1)
 
-    def station_name(self, current: bytes | None) -> bytes | None:
+    def station_name(self, current: bytes | None, hint: bytes = b"") -> bytes | None:
         """Самое частое название; прежнее сохраняется, пока новое не стало заметно чаще."""
         if not self.passes:
             return None
-        best = max(self.passes, key=self._weight)
-        if current in self.passes and self._weight(best) <= 1.5 * self._weight(current):
+        best = max(self.passes, key=lambda name: self._weight(name, hint))
+        # До того как бегущая строка замечена, названием считалось последнее слово.
+        settled, self._settled = self._settled, True
+        if settled and current in self.passes and self._weight(best, hint) <= 1.5 * self._weight(current, hint):
             return current
         return best

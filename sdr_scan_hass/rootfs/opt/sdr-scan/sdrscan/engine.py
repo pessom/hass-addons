@@ -21,6 +21,7 @@ REPEAT_SECONDS = 600.0  # тот же текст позже этого срок�
 WATCH_ATTEMPTS = 5
 QUALITY_SAVE_SECONDS = 10.0
 GAIN_MAX_AGE = 7 * 86400.0  # через неделю усиление подбирается заново
+SCAN_GAIN = "30"  # для сканирования при gain: best; на автоусилении приёмник перегружается
 GAIN_MIN_BLOCKS = 10  # меньше бывает и от шума
 KINDS = {"text": "текст", "track": "песня", "ticker": "бегущая строка", "name": "название", "traffic": "трафик", "program": "тип программы"}
 
@@ -218,9 +219,10 @@ class Engine:
         return list(result)
 
     async def _scan(self, run: Run, step: ScanStep) -> None:
-        run.detail = f"сканирование {step.start_khz / 1000:.1f}-{step.end_khz / 1000:.1f} МГц{_gain_note(step.gain)}"
+        gain = step.gain or (SCAN_GAIN if self.receiver.gain == "best" else None)
+        run.detail = f"сканирование {step.start_khz / 1000:.1f}-{step.end_khz / 1000:.1f} МГц{_gain_note(gain)}"
         log.info("джоба %s: %s", run.job.name, run.detail)
-        spectrum = await self.receiver.spectrum(step.start_khz, step.end_khz, step.integrate, step.gain)
+        spectrum = await self.receiver.spectrum(step.start_khz, step.end_khz, step.integrate, gain)
         found = find_stations(spectrum, step.start_khz, step.end_khz, step.step_khz, step.threshold_db)
         run.found = [khz for khz, _ in found]
         log.info("найдено станций: %d (%s)", len(found), ", ".join(f"{khz / 1000:.1f}" for khz in run.found))
@@ -266,6 +268,12 @@ class Engine:
             neighbour = max((v for v in blocks if abs(v - best) == 10), key=blocks.__getitem__)
             await attempt((best + neighbour) // 2)
             best = max(blocks, key=blocks.__getitem__)
+            # Лучшее значение на краю: продолжаем в ту же сторону, пока становится лучше.
+            for value in {20: (15, 10), 40: (45, 49)}.get(best, ()):
+                await attempt(value)
+                if blocks[value] <= blocks[best]:
+                    break
+                best = value
         else:
             best = 30
         log.info("%s: выбрано усиление %d дБ, принято блоков RDS: %s", name, best, ", ".join(
@@ -342,7 +350,7 @@ class Engine:
         name, text = parser.partial()
         log.info(
             "%.1f МГц: качество RDS %s%%, код %s, название: %s, текст: %s",
-            station.khz / 1000, "?" if quality is None else quality, parser.pi, parser.ps or name or "нет", text or "нет",
+            station.khz / 1000, "?" if quality is None else quality, parser.pi, parser.ps or name or "нет", parser.text or text or "нет",
         )
 
     async def _watch(self, run: Run, step: WatchStep, recorder: Recorder) -> None:

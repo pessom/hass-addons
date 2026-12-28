@@ -1,5 +1,13 @@
 <!-- https://developers.home-assistant.io/docs/add-ons/presentation#keeping-a-changelog -->
 
+## 0.2.0-ha4
+
+- `gain: best` continues beyond 20 and 40 dB while the reception improves
+- With `gain: best` in the options a `scan` uses 30 dB instead of `auto`, which overloads the tuner and finds false stations
+- The name of a station with a scrolling text is chosen better, and names without letters and digits are ignored
+- A scrolling text starts with the name of the station when the radio text does
+- The survey log shows the confirmed text instead of the latest one with errors
+
 ## 0.2.0-ha3
 
 - Scrolling station names, by words or by letters, are assembled into one text and stored in the history as «бегущая строка»; the name shown most often stays the name of the station

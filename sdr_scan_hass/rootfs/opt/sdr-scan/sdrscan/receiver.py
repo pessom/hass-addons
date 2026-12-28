@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import random
+import re
 from collections import deque
 from collections.abc import AsyncIterator
 from contextlib import suppress
@@ -17,6 +18,7 @@ log = logging.getLogger(__name__)
 
 SAMPLE_RATE = "171k"  # родная частота redsea, без передискретизации
 STALL_SECONDS = 8.0
+_CAUSE = re.compile(r"no supported|fail|error|busy|denied|unable", re.IGNORECASE)
 
 
 class ReceiverError(RuntimeError):
@@ -34,7 +36,7 @@ class _Process:
 
     def __init__(self, process: asyncio.subprocess.Process, name: str) -> None:
         self.process, self.name = process, name
-        self.tail: deque[str] = deque(maxlen=6)
+        self.tail: deque[str] = deque(maxlen=40)
         self._stderr = asyncio.create_task(self._read_stderr())
 
     @classmethod
@@ -56,7 +58,9 @@ class _Process:
     async def failure(self, reason: str) -> ReceiverError:
         with suppress(asyncio.TimeoutError):
             await asyncio.wait_for(asyncio.shield(self._stderr), 0.5)
-        return ReceiverError(f"{self.name}: {reason}. {' | '.join(self.tail)}".strip())
+        # Причина бывает в начале вывода, а после неё идёт обычная техническая сводка.
+        lines = [line for line in self.tail if _CAUSE.search(line)] or list(self.tail)
+        return ReceiverError(f"{self.name}: {reason}. {' | '.join(lines[-4:])}".strip())
 
     async def stop(self) -> None:
         try:

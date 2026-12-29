@@ -45,12 +45,13 @@ def _from_start(cycle: bytes) -> bytes:
 
 
 class Ticker:
-    def __init__(self) -> None:
-        self.passes: Counter[bytes] = Counter()  # сколько проходов показано каждое название
+    def __init__(self, names: dict[bytes, int] | None = None) -> None:
+        # Сколько проходов показано каждое название, вместе с прошлыми запусками.
+        self.passes: Counter[bytes] = Counter(names or {})
         self.known: set[bytes | tuple[bytes, ...]] = set()
-        self.scrolling = self.changing = False
+        self.scrolling, self.changing = False, len(self.passes) >= 3
         self._previous: bytes | None = None
-        self._changes, self._settled = 0, False
+        self._shown, self._changes, self._settled = 0, 0, False
         self._complete: deque[bool] = deque(maxlen=40)  # какие проходы приняты целиком
         self.interrupt()
 
@@ -183,10 +184,11 @@ class Ticker:
         hint - радиотекст станции: он часто начинается с её названия.
         """
         self.passes[name] += 1
+        self._shown += 1
         if name != self._previous:
             # Счёт не сбрасывается, когда приём прерывался, например на время подбора усиления.
             self._previous, self._changes = name, self._changes + 1
-            if self._changes >= 4 and self.passes.total() < SHORT_HOLD * self._changes:
+            if self._changes >= 2 and self._shown < SHORT_HOLD * self._changes:
                 self.changing = True
         if len(self.passes) > 500:
             self.passes = Counter(dict(self.passes.most_common(100)))

@@ -7,7 +7,7 @@ import pytest
 from sdrscan.config import ConfigError, load_jobs, parse_duration, parse_jobs
 from sdrscan.cron import Cron
 from sdrscan import rds
-from sdrscan.rds import Meter, RdsParser, decode_bytes, detect_codec
+from sdrscan.rds import Meter, RdsParser, decode_bytes, detect_codec, find_artist
 from sdrscan.receiver import raw_groups
 from sdrscan.store import Store
 from sdrscan.windows import SPAN_KHZ, choose_center, plan_windows
@@ -271,6 +271,47 @@ def test_words_start_as_in_the_radio_text():
         parser.feed({"pi": "0x2074", "raw_data": raw})
     events = show(parser, ["CARLO", "MONTE"] * 4, 4)
     assert [t for k, t in events if k == "ticker"] == ["MONTE CARLO"] and parser.ps == "MONTE"
+
+
+def test_names_are_remembered_between_runs():
+    store = Store(":memory:")
+    for words in (["ZENITHFM", "oles oi"], ["ZENITHFM", "poleis"], ["-NDRA", "-NATSA"], ["SHMADI"]):
+        parser = RdsParser(names=store.names(96_400))
+        show(parser, words, 6)
+        store.save_names(96_400, parser.names)
+        assert parser.ps == "ZENITHFM"
+    store.save_names(96_400, {b"A": 9000, b"B": 1000, b"C": 1})
+    assert store.names(96_400) == {b"A": 1800, b"B": 200} and store.names(96_100) == {}
+
+
+def test_two_words_do_not_replace_the_name():
+    """Как на 96.1: ALPHA и radio по очереди."""
+    parser = RdsParser()
+    show(parser, ["ALPHA", "radio"], 6)
+    assert parser.ps == "ALPHA"
+
+
+@pytest.mark.parametrize("text, title, artist", [
+    ("Mix FM | Bass Persuades  - Miley Cyrus", "Bass Persuades", "Miley Cyrus"),
+    ("Mix FM | Song - Justice + SZA | 102.3", "Song", "Justice + SZA"),
+    ("Mix FM | Miley Cyrus - Bass Persuades", "Bass Persuades", "Miley Cyrus"),
+    ("Miley Cyrus - Bass Persuades", "Bass Persuades", "Miley Cyrus"),
+    ("Bass Persuades - mixfmradio.com", "Bass Persuades", None),
+    ("Now: Bass Persuades", "Bass Persuades", None),
+    ("Another text", "Bass Persuades", None),
+])
+def test_artist_from_text(text, title, artist):
+    assert find_artist(text, title) == artist
+
+
+def test_track_with_title_only():
+    parser, text = RdsParser(), "Mix FM | Bass Persuades  - Miley Cyrus"
+    send(parser, "MIX FM", text, 3)
+    group = {"radiotext": text, "radiotext_plus": {
+        "item_running": True, "tags": [{"content-type": "item.title", "data": "Bass Persuades"}]}}
+    event = next(e for e in parser.feed(group) if e.kind == "track")
+    assert (event.text, event.artist, event.title) == (
+        "Miley Cyrus - Bass Persuades", "Miley Cyrus", "Bass Persuades")
 
 
 def test_separator_is_not_a_name():

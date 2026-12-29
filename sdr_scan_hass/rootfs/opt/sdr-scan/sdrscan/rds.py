@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import math
+import re
 import time
 from collections import deque
 from dataclasses import dataclass
@@ -114,6 +115,17 @@ def decode_bytes(data: bytes, codec: str | None) -> str:
     return "".join(c if c.isprintable() else " " for c in text)
 
 
+def find_artist(text: str, title: str) -> str | None:
+    """Исполнитель рядом с названием песни: «Радио | Песня - Исполнитель» или «Исполнитель - Песня»."""
+    before, found, after = text.partition(title)
+    if not found:
+        return None
+    match = re.match(r"\s+-\s+([^|]+)", after) or re.search(r"(?:^|\|)\s*([^|]+?)\s+-\s+$", before)
+    artist = " ".join(match[1].split()) if match else ""
+    # Вместо исполнителя там бывает адрес сайта.
+    return artist if artist and not re.search(r"www\.|\.[a-z]{2,}$", artist, re.IGNORECASE) else None
+
+
 class _Repeated:
     """Пропускает значение, только когда оно пришло подряд нужное число раз."""
 
@@ -192,14 +204,14 @@ class _Buffer:
 
 
 class RdsParser:
-    def __init__(self, charset: str = "auto") -> None:
+    def __init__(self, charset: str = "auto", names: dict[bytes, int] | None = None) -> None:
         self.charset = charset
         self.pi: str | None = None
         self.ps: str | None = None
         self.program: str | None = None
         self.traffic = False
         self.ticker: str | None = None  # последняя собранная бегущая строка
-        self._ticker = Ticker()
+        self._ticker = Ticker(names)
         self._name: bytes | None = None
         self._lines: list[bytes] = []
         self._station_codec: str | None = None
@@ -281,6 +293,11 @@ class RdsParser:
         return name, self._rt.partial(codec)
 
     @property
+    def names(self) -> dict[bytes, int]:
+        """Показанные названия и сколько раз они встретились."""
+        return dict(self._ticker.passes.most_common(30))
+
+    @property
     def text(self) -> str:
         """Последний подтверждённый текст."""
         return self._decode(self._text).strip() if self._text else ""
@@ -339,6 +356,8 @@ class RdsParser:
         if isinstance(plus, dict) and plus.get("item_running"):
             tags = {t.get("content-type"): self._tag(t["data"]) for t in plus.get("tags", []) if t.get("data")}
             artist, title = tags.get("item.artist"), tags.get("item.title")
+            if title and not artist:
+                artist = find_artist(self.text, title)
             if artist or title:
                 text = " - ".join(x for x in (artist, title) if x)
                 events.append(Event("track", text, artist, title))

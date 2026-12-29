@@ -43,8 +43,8 @@ class JobError(RuntimeError):
 class Station:
     """Приём одной станции: разбор RDS и качество."""
 
-    def __init__(self, khz: int, charset: str) -> None:
-        self.khz, self.parser, self.meter = khz, RdsParser(charset), Meter()
+    def __init__(self, khz: int, charset: str, names: dict[bytes, int] | None = None) -> None:
+        self.khz, self.parser, self.meter = khz, RdsParser(charset, names), Meter()
         self.saved: tuple[str | None, ...] = ()
 
     def restart(self) -> None:
@@ -290,6 +290,7 @@ class Engine:
             if station.parser.pi:
                 name, text = station.parser.partial()
                 self.store.update_partial(station.khz, name or None, text or None)
+                self.store.save_names(station.khz, station.parser.names)
 
     async def _receive(
         self, run: Run, stations: list[Station], recorder: Recorder, gain: str | None,
@@ -329,7 +330,7 @@ class Engine:
     async def _survey(self, run: Run, step: RdsStep, recorder: Recorder) -> None:
         windows = self.receiver.windows(self._resolve(run, step.stations))
         for number, window in enumerate(windows, 1):
-            stations = [Station(khz, step.charset) for khz in window]
+            stations = [Station(khz, step.charset, self.store.names(khz)) for khz in window]
             gain = await self._choose_gain(run, stations, recorder, step.gain, number, len(windows))
             run.detail = f"RDS {_window_name(window)} ({number}/{len(windows)}){_gain_note(gain)}"
             log.info("%s: слушаю", run.detail)
@@ -350,7 +351,9 @@ class Engine:
         name, text = parser.partial()
         log.info(
             "%.1f МГц: качество RDS %s%%, код %s, название: %s, текст: %s",
-            station.khz / 1000, "?" if quality is None else quality, parser.pi, parser.ps or name or "нет", parser.text or text or "нет",
+            station.khz / 1000, "?" if quality is None else quality, parser.pi,
+            parser.ps or (f"{name} (неточно)" if name else "нет"),
+            parser.text or (f"{text} (неточно)" if text else "нет"),
         )
 
     async def _watch(self, run: Run, step: WatchStep, recorder: Recorder) -> None:
@@ -360,7 +363,7 @@ class Engine:
                 f"mode: parallel - станции не помещаются в одно окно, нужно {len(windows)}: "
                 "оставьте станции в пределах 2 МГц или используйте mode: rotate"
             )
-        groups = [[Station(khz, step.charset) for khz in window] for window in windows]
+        groups = [[Station(khz, step.charset, self.store.names(khz)) for khz in window] for window in windows]
         dwell = step.dwell if len(windows) > 1 else None  # одно окно слушаем непрерывно
         loop = asyncio.get_running_loop()
         failures, gains = 0, {}

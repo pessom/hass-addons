@@ -1,5 +1,11 @@
 <!-- https://developers.home-assistant.io/docs/add-ons/presentation#keeping-a-changelog -->
 
+## 0.2.0-ha5
+
+- The artist is taken from the radio text when the station marks only the title of the song
+- The names shown by a station are counted across job runs, so the name of a station with a scrolling text gets more accurate with time
+- Incomplete names and texts are marked in the survey log
+
 ## 0.2.0-ha4
 
 - `gain: best` continues beyond 20 and 40 dB while the reception improves

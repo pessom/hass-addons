@@ -19,6 +19,8 @@ CREATE TABLE IF NOT EXISTS stations (
 CREATE TABLE IF NOT EXISTS messages (
     id INTEGER PRIMARY KEY, ts REAL NOT NULL, run_id INTEGER, khz INTEGER NOT NULL,
     kind TEXT NOT NULL, text TEXT NOT NULL, artist TEXT, title TEXT, raw TEXT);
+CREATE TABLE IF NOT EXISTS names (
+    khz INTEGER NOT NULL, name BLOB NOT NULL, shown INTEGER NOT NULL, PRIMARY KEY (khz, name)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS gains (stations TEXT PRIMARY KEY, gain TEXT NOT NULL, ts REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS messages_khz ON messages (khz, id);
 CREATE INDEX IF NOT EXISTS messages_ts ON messages (ts);
@@ -104,6 +106,18 @@ class Store:
     def update_partial(self, khz: int, name: str | None, text: str | None) -> None:
         """Обрывки, принятые вместо полных названия и текста."""
         self.db.execute("UPDATE stations SET partial_name=?, partial_text=? WHERE khz=?", (name, text, khz))
+
+    def names(self, khz: int) -> dict[bytes, int]:
+        return {r["name"]: r["shown"] for r in self._all("SELECT name, shown FROM names WHERE khz=?", (khz,))}
+
+    def save_names(self, khz: int, names: dict[bytes, int]) -> None:
+        # Давние показы постепенно теряют вес, иначе новое название не победило бы никогда.
+        fade = max(1.0, sum(names.values()) / 2000)
+        with self.db:
+            self.db.execute("BEGIN")
+            self.db.execute("DELETE FROM names WHERE khz=?", (khz,))
+            self.db.executemany("INSERT INTO names VALUES (?,?,?)", [
+                (khz, name, round(shown / fade)) for name, shown in names.items() if shown >= fade])
 
     def _similar_gains(self, window: list[int]) -> list[dict[str, Any]]:
         """Подборы для окон, где не меньше половины станций общие: сканирование находит их не одинаково."""

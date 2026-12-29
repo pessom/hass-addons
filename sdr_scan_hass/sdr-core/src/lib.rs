@@ -7,6 +7,8 @@
 
 use std::f64::consts::PI;
 
+pub mod rds;
+
 pub const INPUT_RATE: u32 = 2_394_000;
 pub const OUTPUT_RATE: u32 = 171_000;
 const FIRST_FACTOR: usize = 7;

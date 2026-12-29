@@ -1,8 +1,8 @@
 [package]
 name = "sdr-core"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
-description = "Splits a wideband RTL-SDR capture into demodulated FM stations"
+description = "Splits a wideband RTL-SDR capture into demodulated FM stations and decodes their RDS"
 publish = false
 
 [profile.release]

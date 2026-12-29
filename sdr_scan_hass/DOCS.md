@@ -21,6 +21,7 @@ create entities in Home Assistant.
 |---|---|
 | `log_level` | `debug`, `info`, `warning` or `error`. |
 | `receiver` | `wideband` (default) receives all stations within 2 MHz at once, `classic` one station at a time with `rtl_fm`. |
+| `decoder` | `own` (default) is better with weak stations, `redsea` is the decoder of the previous versions. |
 | `device` | Index or serial number of the dongle, `0` for a single one. |
 | `gain` | `auto`, `best` or tuner gain in dB, e.g. `19.7`. `auto` is often poor in the `wideband` mode, use `best` or try `20`, `30` and `40`. |
 | `ppm` | Frequency correction, usually `0` for RTL-SDR Blog V4. |
@@ -131,7 +132,10 @@ The page also shows the last 500 log lines since the add-on was started.
 ## How it works
 
 `rtl_sdr` captures a 2.4 MHz window, `sdr-core` (Rust) separates and demodulates
-its stations, and [redsea](https://github.com/windytan/redsea) decodes their RDS.
+its stations and decodes their RDS. The decoder looks one second ahead to find the
+carrier and the clock, and corrects errors by the reliability of every bit, so data
+appear about a second later. [redsea](https://github.com/windytan/redsea) can be
+used instead with `decoder: redsea`.
 All stations of a window share one `gain`: a very strong station may make the
 weaker ones worse, so use `gain: best`.
 

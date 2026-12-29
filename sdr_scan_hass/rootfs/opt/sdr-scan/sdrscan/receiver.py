@@ -1,4 +1,4 @@
-"""Доступ к приёмнику через rtl_power, rtl_fm и redsea, а также его имитация."""
+"""Доступ к приёмнику через rtl_power, rtl_fm и sdr-core, а также его имитация."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from collections.abc import AsyncIterator, Sequence
 from contextlib import suppress
 from typing import Any, Protocol
 
+from .groups import GroupDecoder
 from .rds import decode_bytes
 from .spectrum import Spectrum, parse_rtl_power
 from .windows import choose_center, plan_windows
@@ -21,7 +22,7 @@ log = logging.getLogger(__name__)
 
 WIDE_RATE = 2_394_000  # частота захвата для sdr-core
 MPX_RATE = 171_000
-SAMPLE_RATE = "171k"  # родная частота redsea, без передискретизации
+SAMPLE_RATE = "171k"  # такую частоту ждут оба декодера
 STALL_SECONDS = 8.0
 _CAUSE = re.compile(r"no supported|fail|error|busy|denied|unable", re.IGNORECASE)
 
@@ -110,8 +111,8 @@ class _Process:
 class RtlReceiver:
     """Приём по одной станции через rtl_fm."""
 
-    def __init__(self, device: str = "0", gain: str = "auto", ppm: int = 0) -> None:
-        self.device, self.gain, self.ppm = device, gain, ppm
+    def __init__(self, device: str = "0", gain: str = "auto", ppm: int = 0, decoder: str = "own") -> None:
+        self.device, self.gain, self.ppm, self.decoder = device, gain, ppm, decoder
 
     def _tuner(self, gain: str | None) -> list[str]:
         gain = gain or self.gain
@@ -156,7 +157,7 @@ class RtlReceiver:
         return chunk
 
     async def _pump(self, source: _Process, target: _Process, tuner: _Process) -> None:
-        """Передаёт сэмплы в redsea. Завершается только ошибкой."""
+        """Передаёт сэмплы в декодер. Завершается только ошибкой."""
         assert target.process.stdin
         while True:
             chunk = await self._read(source, tuner)
@@ -184,10 +185,11 @@ class RtlReceiver:
         started: list[_Process] = []
         tasks: list[asyncio.Task[Any]] = []
         try:
-            decoder = await _Process.start(
-                "redsea", "-i", "mpx", "-r", SAMPLE_RATE, "-c", str(len(window)), "--show-raw",
-                stdin=asyncio.subprocess.PIPE,
-            )
+            own = self.decoder == "own"
+            command = ("sdr-core", f"--rds={len(window)}") if own else (
+                "redsea", "-i", "mpx", "-r", SAMPLE_RATE, "-c", str(len(window)), "--show-raw")
+            parsers = {khz: GroupDecoder() for khz in window}
+            decoder = await _Process.start(*command, stdin=asyncio.subprocess.PIPE)
             started.append(decoder)
             source, tuner = await self._start_tuner(window, gain, started)
             pump = asyncio.create_task(self._pump(source, decoder, tuner))
@@ -205,7 +207,9 @@ class RtlReceiver:
                 try:
                     group = json.loads(data)
                     khz = window[group.get("channel", 0)]
-                except (ValueError, AttributeError, IndexError, TypeError):
+                    if own:
+                        group = parsers[khz](group)
+                except (ValueError, AttributeError, LookupError, TypeError):
                     continue
                 yield khz, group
         finally:

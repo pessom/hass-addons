@@ -1,4 +1,4 @@
-"""Превращает поток JSON от redsea в события: текст, трек, трафик, тип программы.
+"""Превращает поток групп от sdr-core или redsea в события: текст, трек, трафик, тип программы.
 
 При слабом сигнале исправление ошибок иногда даёт неверные данные, а redsea
 повторяет однажды принятое название с каждым пакетом. Поэтому тексты собираются
@@ -82,7 +82,7 @@ def detect_codec(data: bytes) -> str | None:
 class Meter:
     """Качество приёма: доля принятых блоков RDS за последние секунды.
 
-    Потерянные блоки и потеря синхронизации, когда redsea молчит, снижают её одинаково.
+    Потерянные блоки и потеря синхронизации, когда декодер молчит, снижают её одинаково.
     """
 
     BLOCKS_PER_SECOND = 1187.5 / 26
@@ -306,7 +306,20 @@ class RdsParser:
         song, self._song = self._song, None
         return [Event("track", song)] if song and not self._tagged else []
 
-    def _tag(self, data: str) -> str | None:
+    def _marked(self, start: int, length: int) -> str | None:
+        """Часть текста, на которую указывает метка RT+."""
+        if not self._text or self._rt.content() != self._text:
+            return None  # текст как раз меняется, метка может относиться к другому
+        text, end = self._decode(self._text), start + length
+        cuts_word = any(0 < at < len(text) and text[at - 1].isalnum() and text[at].isalnum() for at in (start, end))
+        return None if cuts_word or end > len(text) else text[start:end].strip() or None
+
+    def _tag(self, tag: dict[str, Any]) -> str | None:
+        if "start" in tag:
+            return self._marked(tag["start"], tag["length"])
+        return self._find(tag["data"]) if tag.get("data") else None
+
+    def _find(self, data: str) -> str | None:
         """Метка RT+ указывает место в тексте. Берём это место из подтверждённого текста."""
         if not self._text:
             return None
@@ -346,7 +359,7 @@ class RdsParser:
             self._redsea_text = group["radiotext"].rstrip()
         data = self._rt.content()
         # Повтор прежнего текста тоже событие: его отбросит или запишет настройка save.
-        if data and (data != self._text or group.get("radiotext")):
+        if data and (data != self._text or group.get("radiotext") or group.get("text_again")):
             self._text = data
             if text := self._decode(data).strip():
                 events.append(Event("text", text, raw=data.hex()))
@@ -354,7 +367,7 @@ class RdsParser:
                     self._song, self._song_wait = song, SONG_DELAY
         plus = group.get("radiotext_plus")
         if isinstance(plus, dict) and plus.get("item_running"):
-            tags = {t.get("content-type"): self._tag(t["data"]) for t in plus.get("tags", []) if t.get("data")}
+            tags = {t.get("content-type"): self._tag(t) for t in plus.get("tags", [])}
             artist, title = tags.get("item.artist"), tags.get("item.title")
             if title and not artist:
                 artist = find_artist(self.text, title)

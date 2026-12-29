@@ -1,5 +1,10 @@
 <!-- https://developers.home-assistant.io/docs/add-ons/presentation#keeping-a-changelog -->
 
+## 0.3.0-ha1
+
+- Own RDS decoder in `sdr-core` for weak stations: on recordings of real stations it received up to three times as many blocks as `redsea`
+- `decoder: redsea` returns to the previous decoder
+
 ## 0.2.0-ha6
 
 - Songs are recognised in plain radio texts such as `On air: … - …` and `Station | … - …`

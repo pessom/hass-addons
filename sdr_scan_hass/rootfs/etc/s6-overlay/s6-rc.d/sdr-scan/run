@@ -16,6 +16,7 @@ exec python3 -m sdrscan \
     --jobs /config/jobs.yaml \
     --data /data/sdr-scan \
     --receiver="$(bashio::config 'receiver')" \
+    --decoder="$(bashio::config 'decoder')" \
     --device="$(bashio::config 'device')" \
     --gain="$(bashio::config 'gain')" \
     --ppm="$(bashio::config 'ppm')" \

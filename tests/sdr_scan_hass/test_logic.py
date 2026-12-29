@@ -3,10 +3,12 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
+import rds_signal
 
 from sdrscan.config import ConfigError, load_jobs, parse_duration, parse_jobs
 from sdrscan.cron import Cron
 from sdrscan import rds
+from sdrscan.groups import GroupDecoder
 from sdrscan.rds import Meter, RdsParser, decode_bytes, detect_codec
 from sdrscan.receiver import raw_groups
 from sdrscan.songs import find_artist, find_song
@@ -375,6 +377,34 @@ def test_record_step():
     for bad in ("{}", "{stations: saved}", "{stations: [88.5], duration: 6m}", "{stations: []}"):
         with pytest.raises(ConfigError):
             job(f"[{{record: {bad}}}]")
+
+
+def own(raw):
+    return {"raw_data": raw}
+
+
+def test_own_groups():
+    decode = GroupDecoder()
+    assert decode(own("7201 0558 E0E0 524F"))["prog_type"] == "Pop music" and decode(own("7201 0558 E0E0 524F"))["ta"]
+    assert not decode(own("7201 0548 E0E0 524F"))["ta"]
+    assert "prog_type" not in decode(own("7201 ---- E0E0 524F"))
+    assert "ta" not in decode(own("7201 2540 E0E0 524F"))
+
+
+def test_own_rtplus_marks_the_song():
+    text = "Mix FM | Homewrecker - Sombr"
+    decode, parser, events = GroupDecoder(), RdsParser(), []
+
+    def feed(groups):
+        for group in groups:
+            events.extend(parser.feed(decode(own(" ".join(f"{b:04X}" for b in group)))))
+    tags = rds_signal.rtplus_groups([(1, 9, 11), (4, 23, 5)])
+    feed(2 * (rds_signal.ps_groups(b"MIX FM") + rds_signal.text_groups(text.encode()) + tags) + 2 * tags[1:])
+    tracks = {(e.artist, e.title) for e in events if e.kind == "track"}
+    assert tracks == {("Sombr", "Homewrecker")}
+    events.clear()
+    feed(4 * rds_signal.rtplus_groups([(1, 11, 9), (4, 23, 5)])[1:])  # метка режет слово: она от другого текста
+    assert not any(e.title == "mewrecker" for e in events if e.kind == "track")
 
 
 def test_separator_is_not_a_name():

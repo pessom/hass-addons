@@ -112,9 +112,22 @@ async function loadMessages(more) {
   $("more").hidden = page.length < 100;
   renderMessages();
 }
+function renderRecords(records) {
+  $("records-block").hidden = !records.length;
+  $("records").replaceChildren(...records.map((r) => {
+    const item = document.createElement("li"), link = document.createElement("a");
+    Object.assign(link, { href: `api/records/${encodeURIComponent(r.name)}`, download: r.name, textContent: r.name });
+    item.append(link, ` ${Math.round(r.size / 1e6)} МБ`);
+    return item;
+  }));
+}
 async function refresh() {
   try {
-    const [status, stations, runs, log] = await Promise.all([get("api/status"), get("api/stations"), get("api/runs?limit=20"), get("api/log")]);
+    const [status, all, runs, log, records] = await Promise.all([get("api/status"), get("api/stations"), get("api/runs?limit=20"), get("api/log"), get("api/records")]);
+    const stations = all.filter((s) => s.pi || s.silent < 3);
+    $("empty").hidden = stations.length === all.length;
+    $("empty").textContent = `Скрыто частот, где RDS нет: ${all.length - stations.length}`;
+    renderRecords(records);
     showError(status.config_error && `Ошибка в jobs.yaml: ${status.config_error}`);
     renderNow(status);
     renderLog(log);

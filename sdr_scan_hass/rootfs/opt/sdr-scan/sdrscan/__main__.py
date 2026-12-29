@@ -21,6 +21,7 @@ def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="sdrscan", description="Планировщик задач для SDR-приёмника")
     p.add_argument("--jobs", type=Path, default=Path("jobs.yaml"), help="файл с джобами")
     p.add_argument("--data", type=Path, default=Path("data"), help="папка для базы данных")
+    p.add_argument("--records", type=Path, help="папка для записей, по умолчанию records рядом с jobs.yaml")
     p.add_argument("--device", default="0", help="номер или серийный номер приёмника")
     p.add_argument("--gain", default="auto", help="auto, best (подбор для каждого окна) или усиление в дБ")
     p.add_argument("--ppm", type=int, default=0, help="поправка частоты")
@@ -40,7 +41,7 @@ async def serve(args: argparse.Namespace) -> None:
     store = Store(args.data / "sdr-scan.db")
     kind = WidebandReceiver if args.receiver == "wideband" else RtlReceiver
     receiver = SimulatedReceiver() if args.simulate else kind(args.device, args.gain, args.ppm)
-    engine = Engine(receiver, store)
+    engine = Engine(receiver, store, args.records or args.jobs.parent / "records")
     app = App(engine, store, args.jobs, args.history_days)
     logging.getLogger().addHandler(app.log_buffer)
     app.reload()

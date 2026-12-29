@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from pathlib import Path
 
 from aiohttp import web
@@ -75,6 +76,19 @@ async def journal(request: web.Request) -> web.Response:
     return web.json_response(list(request.app[APP].log_buffer.records))
 
 
+async def records(request: web.Request) -> web.Response:
+    folder = request.app[APP].engine.records
+    files = sorted(folder.glob("*.wav"), reverse=True) if folder and folder.is_dir() else []
+    return web.json_response([{"name": f.name, "size": f.stat().st_size} for f in files])
+
+
+async def record_file(request: web.Request) -> web.FileResponse:
+    folder, name = request.app[APP].engine.records, request.match_info["name"]
+    if not folder or not re.fullmatch(r"[0-9][0-9._-]*\.wav", name) or not (folder / name).is_file():
+        raise web.HTTPNotFound(text="такой записи нет")
+    return web.FileResponse(folder / name, headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
 async def start_job(request: web.Request) -> web.Response:
     app = request.app[APP]
     job = app.jobs.get(request.match_info["name"])
@@ -121,6 +135,8 @@ def create_web(app: App, allow: frozenset[str] = frozenset()) -> web.Application
     server.router.add_get("/api/messages", messages)
     server.router.add_get("/api/runs", runs)
     server.router.add_get("/api/log", journal)
+    server.router.add_get("/api/records", records)
+    server.router.add_get("/api/records/{name}", record_file)
     server.router.add_post("/api/jobs/{name}/start", start_job)
     server.router.add_post("/api/jobs/{name}/stop", stop_job)
     server.router.add_post("/api/reload", reload_jobs)

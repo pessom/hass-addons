@@ -7,8 +7,9 @@ import pytest
 from sdrscan.config import ConfigError, load_jobs, parse_duration, parse_jobs
 from sdrscan.cron import Cron
 from sdrscan import rds
-from sdrscan.rds import Meter, RdsParser, decode_bytes, detect_codec, find_artist
+from sdrscan.rds import Meter, RdsParser, decode_bytes, detect_codec
 from sdrscan.receiver import raw_groups
+from sdrscan.songs import find_artist, find_song
 from sdrscan.store import Store
 from sdrscan.windows import SPAN_KHZ, choose_center, plan_windows
 from sdrscan.spectrum import find_stations, parse_rtl_power
@@ -312,6 +313,68 @@ def test_track_with_title_only():
     event = next(e for e in parser.feed(group) if e.kind == "track")
     assert (event.text, event.artist, event.title) == (
         "Miley Cyrus - Bass Persuades", "Miley Cyrus", "Bass Persuades")
+
+
+@pytest.mark.parametrize("text, song", [
+    ("On air:-SKWXOSE ME - NINO", "SKWXOSE ME - NINO"),
+    ("Now playing: Hurts  - Wonderful Life", "Hurts - Wonderful Life"),
+    ("Сейчас в эфире: Анна - Утро", "Анна - Утро"),
+    ("Mix FM | Homewrecker - Sombr", "Homewrecker - Sombr"),
+    ("Mix FM | Homewrecker - Sombr | 102.3", "Homewrecker - Sombr"),
+    ("Other | Homewrecker - Sombr", None),
+    ("The Island's No.1 Hit Music Station - mixfmradio.com", None),
+    ("The Island's No.1 Hit Music Station | 102.3", None),
+    ("Mix FM | The Island - mixfmradio.com", None),
+    ("Mix FM | 102.3 - Limassol", None),
+    ("ACTIVE 107,4 - 102,5 - 93,2 - 87,7", None),
+    ("On air: Morning Show", None),
+    ("ANT1 RADIO 102,7 & 103,7 www.soundis.com.cy", None),
+])
+def test_song_in_text(text, song):
+    assert find_song(text, "MIX FM") == song
+
+
+def test_song_waits_for_tags():
+    text, plus = "Mix FM | Homewrecker - Sombr", {"item_running": True, "tags": [
+        {"content-type": "item.title", "data": "Homewrecker"}]}
+    songs = lambda events: [(e.text, e.artist) for e in events if e.kind == "track"]
+    untagged = RdsParser()
+    assert songs(send(untagged, "MIX FM", text, 3)) == []
+    assert songs(send(untagged, "MIX FM", text, 8)) == [("Homewrecker - Sombr", None)]
+    short = RdsParser()
+    send(short, "MIX FM", text, 3)
+    assert songs(short.finish()) == [("Homewrecker - Sombr", None)] and short.finish() == []
+    tagged = RdsParser()
+    events = send(tagged, "MIX FM", text, 3) + tagged.feed({"radiotext": text, "radiotext_plus": plus})
+    events += send(tagged, "MIX FM", text, 20) + tagged.finish()
+    assert songs(events) == [("Sombr - Homewrecker", "Sombr")]
+
+
+def test_known_and_empty_stations(monkeypatch):
+    store, now = Store(":memory:"), [1e9]
+    monkeypatch.setattr("sdrscan.store.time.time", lambda: now[0])
+    store.save_scan(87_500, 108_000, [(88_500, 20.0), (90_500, 10.0)])
+    store.update_station(88_500, "0x2289", None, None)
+    for _ in range(3):
+        assert store.empty_stations() == set()
+        store.mark_silent(88_500)
+        store.mark_silent(90_500)
+    assert store.empty_stations() == {90_500} and store.known_stations() == {88_500}
+    now[0] += 8 * 86400
+    assert store.empty_stations() == set()  # пора проверить снова
+    now[0] += 30 * 86400
+    store.mark_silent(88_500)
+    assert store.known_stations() == set() and store.empty_stations() == {88_500}
+    store.update_station(88_500, "0x2289", None, None)
+    assert store.known_stations() == {88_500} and store.empty_stations() == set()
+
+
+def test_record_step():
+    step = job("[{record: {stations: [88.5, 102.3], gain: tune}}]").steps[0]
+    assert (step.stations, step.duration, step.gain) == ((88_500, 102_300), 60, "tune")
+    for bad in ("{}", "{stations: saved}", "{stations: [88.5], duration: 6m}", "{stations: []}"):
+        with pytest.raises(ConfigError):
+            job(f"[{{record: {bad}}}]")
 
 
 def test_separator_is_not_a_name():

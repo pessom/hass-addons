@@ -61,12 +61,21 @@ counted from the first start.
   (default) switches between the windows every `dwell`, and `mode: parallel`
   stops the job with an error.
 
+- `record` saves the demodulated signal (171 kHz, one channel per station) to
+  compare RDS decoders: `stations` (a list), `duration` (default `60s`, at most
+  `5m`). The WAV files take 20 MB per minute and station, appear on the page and
+  in the `records` folder next to `jobs.yaml`, and are not deleted automatically.
+
+`found` and `saved` also include the stations whose RDS was received during the
+last 30 days, even if the scan missed them. Frequencies without RDS in three
+surveys in a row are left out and checked again once a week.
+
 `rds` and `watch` accept `charset`: `auto`, `rds`, `cp1251` or `cp1253`. `auto`
 detects Russian (cp1251) and Greek (cp1253) texts. If a short text is detected
 wrong, set `cp1251` or `cp1253`; `rds` is the standard RDS character table.
 
 All steps accept `gain` (`auto` or 0-50 dB), which replaces the add-on option.
-`rds` and `watch` also accept:
+`rds`, `watch` and `record` also accept:
 
 - `best`: before the first visit of a window, 20, 30 and 40 dB and one value in
   between are tried for 8 seconds each, and values beyond 20 or 40 dB while the

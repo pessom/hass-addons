@@ -4,14 +4,18 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import shutil
 import time
+import wave
 from collections.abc import Sequence
 from contextlib import aclosing
 from dataclasses import dataclass, field
+from pathlib import Path
 
-from .config import Job, RdsStep, ScanStep, WatchStep
+from .config import Job, RdsStep, RecordStep, ScanStep, WatchStep
 from .rds import Event, Meter, RdsParser
-from .receiver import Receiver, ReceiverError
+from .receiver import MPX_RATE, Receiver, ReceiverError
+from .songs import find_song
 from .spectrum import find_stations
 from .store import Store
 
@@ -72,6 +76,7 @@ class Run:
     task: asyncio.Task[None] | None = None
     cancel_reason: str | None = None  # stopped | preempted | interrupted
     found: list[int] = field(default_factory=list)
+    scanned: list[tuple[int, int]] = field(default_factory=list)  # просканированные участки
     started: float | None = None
     step: int = 0
     listening: Listening | None = None
@@ -112,8 +117,8 @@ class Recorder:
 
 
 class Engine:
-    def __init__(self, receiver: Receiver, store: Store) -> None:
-        self.receiver, self.store = receiver, store
+    def __init__(self, receiver: Receiver, store: Store, records: Path | None = None) -> None:
+        self.receiver, self.store, self.records = receiver, store, records
         self.queue: list[Run] = []
         self.current: Run | None = None
         self.retry_delay = 10.0
@@ -168,7 +173,7 @@ class Engine:
         elif run.deadline is not None and loop.time() >= run.deadline:
             self.store.update_run(run.id, "done")
             return
-        run.cancel_reason, run.found, run.detail, run.started = None, [], "", time.time()
+        run.cancel_reason, run.found, run.scanned, run.detail, run.started = None, [], [], "", time.time()
         self.store.update_run(run.id, "running")
         log.info("джоба %s: старт (%s)", run.job.name, run.origin)
         self.current = run
@@ -200,6 +205,8 @@ class Engine:
                         await self._scan(run, step)
                     elif isinstance(step, RdsStep):
                         await self._survey(run, step, recorder)
+                    elif isinstance(step, RecordStep):
+                        await self._record(run, step, recorder)
                     else:
                         await self._watch(run, step, recorder)
         except TimeoutError:
@@ -208,15 +215,23 @@ class Engine:
             # Истёк duration - это штатное завершение.
 
     def _resolve(self, run: Run, stations: str | tuple[int, ...]) -> list[int]:
+        if not isinstance(stations, str):
+            return list(stations)
+        known = self.store.known_stations()
         if stations == "found":
-            result = run.found
-        elif stations == "saved":
-            result = self.store.saved_stations()
+            scan = set(run.found)
+            known = {khz for khz in known if any(start <= khz <= end for start, end in run.scanned)}
         else:
-            result = list(stations)
-        if not result:
+            scan = set(self.store.saved_stations())
+        if not scan | known:
             raise JobError("список станций пуст: сканирование ничего не нашло или ещё не выполнялось")
-        return list(result)
+        if missed := sorted(known - scan):
+            log.info("добавлены известные станции: %s", ", ".join(f"{khz / 1000:.1f}" for khz in missed))
+        empty = (scan & self.store.empty_stations()) - known
+        if empty and scan | known != empty:
+            log.info("пропущены частоты, где давно нет RDS: %d", len(empty))
+            scan -= empty
+        return sorted(scan | known)
 
     async def _scan(self, run: Run, step: ScanStep) -> None:
         gain = step.gain or (SCAN_GAIN if self.receiver.gain == "best" else None)
@@ -225,6 +240,7 @@ class Engine:
         spectrum = await self.receiver.spectrum(step.start_khz, step.end_khz, step.integrate, gain)
         found = find_stations(spectrum, step.start_khz, step.end_khz, step.step_khz, step.threshold_db)
         run.found = [khz for khz, _ in found]
+        run.scanned.append((step.start_khz, step.end_khz))
         log.info("найдено станций: %d (%s)", len(found), ", ".join(f"{khz / 1000:.1f}" for khz in run.found))
         if run.job.save != "none":
             self.store.save_scan(step.start_khz, step.end_khz, found)
@@ -239,6 +255,9 @@ class Engine:
         run.listening = Listening(stations, number, total, time.time() + dwell if dwell else None)
         try:
             await self._receive(run, stations, recorder, gain, dwell, skip_silent)
+            for station in stations:
+                for event in station.parser.finish():
+                    recorder.record(station.khz, event)
         finally:
             run.listening = None
             self._save_quality(run, stations)
@@ -339,6 +358,8 @@ class Engine:
             for station in stations:
                 if station not in silent:
                     self._report(station, recorder)
+                elif run.job.save != "none":
+                    self.store.mark_silent(station.khz)
             if silent:
                 log.info("RDS не обнаружен: %s", ", ".join(
                     f"{s.khz / 1000:.1f}" + (f" (качество {q}%)" if (q := s.meter.percent()) else "") for s in silent))
@@ -348,6 +369,8 @@ class Engine:
         parser, quality = station.parser, station.meter.percent()
         if event := parser.unconfirmed_text():
             recorder.record(station.khz, event)
+            if song := find_song(event.text, parser.ps):
+                recorder.record(station.khz, Event("track", song, confirmed=False))
         name, text = parser.partial()
         log.info(
             "%.1f МГц: качество RDS %s%%, код %s, название: %s, текст: %s",
@@ -355,6 +378,38 @@ class Engine:
             parser.ps or (f"{name} (неточно)" if name else "нет"),
             parser.text or (f"{text} (неточно)" if text else "нет"),
         )
+
+    async def _record(self, run: Run, step: RecordStep, recorder: Recorder) -> None:
+        """Пишет демодулированный сигнал станций окна в WAV, по каналу на станцию."""
+        if self.records is None:
+            raise JobError("record: папка для записей не задана")
+        self.records.mkdir(parents=True, exist_ok=True)
+        windows = self.receiver.windows(step.stations)
+        for number, window in enumerate(windows, 1):
+            stations = [Station(khz, "auto") for khz in window]
+            gain = await self._choose_gain(run, stations, recorder, step.gain, number, len(windows))
+            run.detail = f"запись {_window_name(window)} ({number}/{len(windows)}){_gain_note(gain)}"
+            log.info("%s", run.detail)
+            left = round(step.duration * MPX_RATE) * 2 * len(window)
+            if shutil.disk_usage(self.records).free < left + 500_000_000:
+                raise JobError("record: на диске мало места")
+            name = "_".join([time.strftime("%Y%m%d-%H%M%S"), *(f"{khz / 1000:g}" for khz in window)])
+            path, part = self.records / f"{name}.wav", self.records / f"{name}.part"
+            try:
+                with part.open("wb") as raw, wave.open(raw, "wb") as output:
+                    output.setnchannels(len(window))
+                    output.setsampwidth(2)
+                    output.setframerate(MPX_RATE)
+                    async with aclosing(self.receiver.samples(window, gain)) as chunks:
+                        async for chunk in chunks:
+                            output.writeframesraw(chunk[:left])
+                            left -= len(chunk)
+                            if left <= 0:
+                                break
+                part.rename(path)
+            finally:
+                part.unlink(missing_ok=True)
+            log.info("записан файл %s, %.0f МБ", path.name, path.stat().st_size / 1e6)
 
     async def _watch(self, run: Run, step: WatchStep, recorder: Recorder) -> None:
         windows = self.receiver.windows(self._resolve(run, step.stations))

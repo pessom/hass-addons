@@ -48,7 +48,14 @@ class WatchStep:
     parallel: bool = False  # True: все станции обязаны поместиться в одно окно
 
 
-Step = ScanStep | RdsStep | WatchStep
+@dataclass(frozen=True)
+class RecordStep:
+    stations: tuple[int, ...]
+    duration: float = 60.0
+    gain: str | None = None
+
+
+Step = ScanStep | RdsStep | WatchStep | RecordStep
 
 
 @dataclass(frozen=True)
@@ -133,7 +140,7 @@ def _parse_step(raw: Any) -> Step:
     if isinstance(raw, str):
         raw = {raw: None}
     if not isinstance(raw, dict) or len(raw) != 1:
-        raise ConfigError("шаг должен иметь вид «- scan: {...}», «- rds: {...}» или «- watch: {...}»")
+        raise ConfigError("шаг должен иметь вид «- scan: {...}», «- rds: {...}», «- watch: {...}» или «- record: {...}»")
     kind, params = next(iter(raw.items()))
     if kind == "scan":
         p = _mapping(params, {"from", "to", "step_khz", "threshold_db", "integrate", "gain"}, "scan")
@@ -171,6 +178,14 @@ def _parse_step(raw: Any) -> Step:
             _gain(p),
             mode == "parallel",
         )
+    if kind == "record":
+        p = _mapping(params, {"stations", "duration", "gain"}, "record")
+        if not isinstance(p.get("stations"), list):
+            raise ConfigError("record: stations - нужен список частот")
+        duration = parse_duration(p.get("duration", 60))
+        if duration > 300:
+            raise ConfigError("record: duration не больше 5m, запись занимает 20 МБ в минуту на станцию")
+        return RecordStep(_stations(p["stations"], ()), duration, _gain(p))
     raise ConfigError(f"неизвестный шаг: {kind!r}")
 
 

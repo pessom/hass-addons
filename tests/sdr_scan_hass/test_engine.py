@@ -2,6 +2,7 @@ import asyncio
 import logging
 import re
 import sqlite3
+import wave
 from contextlib import suppress
 
 import pytest
@@ -24,6 +25,7 @@ jobs:
   - {name: gains, steps: [{rds: {stations: [91.2], dwell: 0.05s, gain: 10}}, {rds: {stations: [91.2], dwell: 0.05s}}]}
   - {name: best, steps: [{rds: {stations: [101.2, 102.0], dwell: 0.05s, gain: best}}]}
   - {name: tune, steps: [{rds: {stations: [101.2, 102.0], dwell: 0.05s, gain: tune}}]}
+  - {name: record, steps: [{record: {stations: [101.2, 102.0], duration: 0.5s, gain: 30}}]}
   - {name: parallel, steps: [{watch: {stations: [101.2, 102.0, 103.0], mode: parallel}}]}
   - {name: too_wide, steps: [{watch: {stations: [91.2, 101.2], mode: parallel}}]}
   - {name: saved, steps: [{rds: {stations: saved, dwell: 0.05s}}]}
@@ -207,6 +209,50 @@ def test_scan_gain():
     scenario(body)
 
 
+def test_survey_uses_known_stations_and_skips_empty_ones():
+    async def body(engine, store, radio, jobs):
+        store.update_station(97_600, "0x2276", "POLITIS", None)  # сканирование её не найдёт
+        store.save_scan(87_500, 108_000, [(91_200, 9.0), (93_300, 9.0)])
+        for _ in range(3):
+            store.mark_silent(93_300)
+        engine.submit(jobs["saved"], "manual")
+        await until(lambda: statuses(store).get("saved") == "done")
+        assert sorted(radio.visited) == [91_200, 97_600]
+        radio.visited.clear()
+        engine.submit(jobs["survey"], "manual")
+        await until(lambda: statuses(store).get("survey") == "done")
+        assert sorted(radio.visited) == [91_200, 97_600, 101_200, 104_500]
+        assert next(x for x in store.stations() if x["khz"] == 97_600)["silent"] == 2
+    scenario(body)
+
+
+def test_record(tmp_path):
+    async def body(engine, store, radio, jobs):
+        engine.submit(jobs["record"], "manual")
+        await until(lambda: statuses(store).get("record") == "failed")  # папка не задана
+        engine.records = tmp_path / "records"
+        engine.submit(jobs["record"], "manual")
+        await until(lambda: store.runs()[0]["status"] == "done")
+        file, = engine.records.iterdir()
+        with wave.open(str(file)) as recorded:
+            assert recorded.getparams()[:4] == (2, 2, 171_000, 85_500)
+        radio.delay = 1
+        engine.submit(jobs["record"], "manual")
+        await until(lambda: list(engine.records.glob("*.part")))
+        engine.stop("record")
+        await until(lambda: engine.current is None)
+        assert list(engine.records.iterdir()) == [file]  # недописанный файл удалён
+
+        app = App(engine, store, tmp_path / "none")
+        async with TestClient(TestServer(create_web(app))) as c:
+            assert await (await c.get("/api/records")).json() == [{"name": file.name, "size": file.stat().st_size}]
+            answer = await c.get(f"/api/records/{file.name}")
+            assert await answer.read() == file.read_bytes() and "attachment" in answer.headers["Content-Disposition"]
+            for bad in ("1.wav", "..%2Fnone", "1..%2F..%2Fx.wav"):
+                assert (await c.get(f"/api/records/{bad}")).status == 404
+    scenario(body)
+
+
 def test_save_none_writes_nothing():
     async def body(engine, store, radio, jobs):
         engine.submit(jobs["nosave"], "manual")
@@ -300,7 +346,7 @@ def test_web(tmp_path):
                 assert (await c.get(f"/api/messages?{query}")).status == 400, query
             path.write_text("jobs: [")
             assert (await c.post("/api/reload", headers=header)).status == 422
-            assert len(app.jobs) == 11  # прежние джобы сохранились
+            assert len(app.jobs) == 12  # прежние джобы сохранились
         async with TestClient(TestServer(create_web(app, frozenset({"172.30.32.2"})))) as c:
             assert (await c.get("/api/status")).status == 403
 

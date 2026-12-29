@@ -162,6 +162,32 @@ def test_wideband_receives_all_stations(tool, tmp_path):
     assert args.read_text() == f"-f {center * 1000} -s 2394000 -d 0 -g 20 -"
 
 
+@needs_core
+def test_recorded_signal_is_decodable(tool, tmp_path):
+    """Запись, которую сделает шаг record, читается redsea."""
+    window, mpx = [102_300, 103_700], tmp_path / "mpx"
+    mpx.write_bytes(rds_signal.modulate(6 * rds_signal.ps_groups(b"FM ONE")))
+    center = choose_center(window)
+    iq = tmp_path / "iq"
+    with iq.open("wb") as output:
+        subprocess.run(["fm_synth", "3", "0.01", *(f"{(khz - center) * 1000}:0.2:{mpx}" for khz in window)],
+                       stdout=output, check=True)
+    tool("rtl_sdr", f"data = open({str(iq)!r}, 'rb').read()\nwhile True: sys.stdout.buffer.write(data)")
+
+    async def main():
+        data = b""
+        async with asyncio.timeout(20), aclosing(WidebandReceiver().samples(window)) as chunks:
+            async for chunk in chunks:
+                data += chunk
+                if len(data) >= 3 * 171_000 * 4:
+                    return data
+
+    decoded = subprocess.run(["redsea", "-i", "mpx", "-r", "171k", "-c", "2"], input=asyncio.run(main()),
+                             capture_output=True, check=True).stdout.decode()
+    assert {'"channel":0', '"channel":1'} <= {part for part in decoded.replace("}", ",").replace("{", ",").split(",")}
+    assert "FM ONE" in decoded
+
+
 FAKE_CORE = "while data := sys.stdin.buffer.read1(65536): sys.stdout.buffer.write(data); sys.stdout.flush()"
 
 

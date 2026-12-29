@@ -23,7 +23,8 @@
 <tbody id="jobs"></tbody></table></div></section>
 <section><h2>Станции</h2><div class="scroll"><table>
 <thead><tr><th>МГц</th><th>Код</th><th>Название</th><th>Тип</th><th>Уровень</th><th>Качество RDS</th><th>Последний текст</th><th>Принята</th></tr></thead>
-<tbody id="stations"></tbody></table></div></section>
+<tbody id="stations"></tbody></table></div>
+<p id="empty" class="muted" hidden></p></section>
 <section><h2>История</h2>
 <div class="filters">
 <label>Станция <select id="khz"><option value="">все</option></select></label>
@@ -39,6 +40,7 @@
 <section><h2>Запуски</h2><div class="scroll"><table>
 <thead><tr><th>Джоба</th><th>Причина</th><th>Начало</th><th>Конец</th><th>Результат</th></tr></thead>
 <tbody id="runs"></tbody></table></div></section>
+<section id="records-block" hidden><h2>Записи эфира</h2><ul id="records"></ul></section>
 <section><h2>Журнал</h2><div id="log" class="mono" tabindex="0" role="log" aria-label="Журнал"></div></section>
 </main>
 <script src="static/app.js"></script>

@@ -9,6 +9,8 @@ from typing import Any
 
 from .rds import Event
 
+KNOWN_DAYS, RECHECK_DAYS, SILENT_LIMIT = 30, 7, 3
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
     id INTEGER PRIMARY KEY, job TEXT NOT NULL, origin TEXT NOT NULL, status TEXT NOT NULL,
@@ -50,6 +52,10 @@ class Store:
 
         add("stations", "quality", "INTEGER")
         add("stations", "partial_text", "TEXT")
+        add("stations", "silent", "INTEGER NOT NULL DEFAULT 0")  # обходов подряд без RDS
+        add("stations", "checked", "REAL")
+        if add("stations", "rds_seen", "REAL"):
+            self.db.execute("UPDATE stations SET rds_seen=last_seen WHERE pi IS NOT NULL")
         add("messages", "confirmed", "INTEGER NOT NULL DEFAULT 0")
         if add("stations", "partial_name", "TEXT"):
             # Раньше названия принимались с первого раза, поэтому ждут подтверждения.
@@ -94,11 +100,27 @@ class Store:
     def update_station(self, khz: int, pi: str | None, name: str | None, program: str | None) -> None:
         now = time.time()
         self.db.execute(
-            "INSERT INTO stations (khz, pi, name, program, first_seen, last_seen) VALUES (?,?,?,?,?,?) "
+            "INSERT INTO stations (khz, pi, name, program, first_seen, last_seen, rds_seen) VALUES (?,?,?,?,?,?,?) "
             "ON CONFLICT(khz) DO UPDATE SET pi=COALESCE(excluded.pi,pi), name=COALESCE(excluded.name,name), "
-            "program=COALESCE(excluded.program,program), last_seen=excluded.last_seen",
-            (khz, pi, name, program, now, now),
+            "program=COALESCE(excluded.program,program), last_seen=excluded.last_seen, "
+            "rds_seen=excluded.rds_seen, silent=0",
+            (khz, pi, name, program, now, now, now),
         )
+
+    def mark_silent(self, khz: int) -> None:
+        self.db.execute("UPDATE stations SET silent=silent+1, checked=? WHERE khz=?", (time.time(), khz))
+
+    def known_stations(self) -> set[int]:
+        """Станции, от которых недавно приходил RDS, даже если сканирование их не нашло."""
+        return {r["khz"] for r in self._all(
+            "SELECT khz FROM stations WHERE rds_seen>?", (time.time() - KNOWN_DAYS * 86400,))}
+
+    def empty_stations(self) -> set[int]:
+        """Частоты, где несколько обходов подряд не было RDS. Раз в неделю они проверяются снова."""
+        now = time.time()
+        return {r["khz"] for r in self._all(
+            "SELECT khz FROM stations WHERE silent>=? AND checked>? AND COALESCE(rds_seen,0)<=?",
+            (SILENT_LIMIT, now - RECHECK_DAYS * 86400, now - KNOWN_DAYS * 86400))}
 
     def update_quality(self, khz: int, quality: int) -> None:
         self.db.execute("UPDATE stations SET quality=? WHERE khz=?", (quality, khz))

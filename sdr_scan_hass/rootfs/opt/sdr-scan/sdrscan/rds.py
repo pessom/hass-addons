@@ -10,12 +10,12 @@
 from __future__ import annotations
 
 import math
-import re
 import time
 from collections import deque
 from dataclasses import dataclass
 from typing import Any
 
+from .songs import find_artist, find_song
 from .ticker import HOLD, Ticker
 
 
@@ -49,6 +49,7 @@ _FREQUENCY = {
          2, 2, 1.3, 3, 2.2, 1, 0.8, 0.05, 0.02, 0.02, 0.01))),
 }
 _CODECS = tuple(_FREQUENCY)
+SONG_DELAY = 60  # столько пакетов ждём разметку RT+: она точнее, чем разбор текста
 CHARSETS = ("auto", "rds", *_CODECS)
 
 
@@ -113,17 +114,6 @@ class Meter:
 def decode_bytes(data: bytes, codec: str | None) -> str:
     text = data.decode(codec, "replace") if codec else "".join(chr(b) if b < 0x80 else _RDS_HIGH[b - 0x80] for b in data)
     return "".join(c if c.isprintable() else " " for c in text)
-
-
-def find_artist(text: str, title: str) -> str | None:
-    """Исполнитель рядом с названием песни: «Радио | Песня - Исполнитель» или «Исполнитель - Песня»."""
-    before, found, after = text.partition(title)
-    if not found:
-        return None
-    match = re.match(r"\s+-\s+([^|]+)", after) or re.search(r"(?:^|\|)\s*([^|]+?)\s+-\s+$", before)
-    artist = " ".join(match[1].split()) if match else ""
-    # Вместо исполнителя там бывает адрес сайта.
-    return artist if artist and not re.search(r"www\.|\.[a-z]{2,}$", artist, re.IGNORECASE) else None
 
 
 class _Repeated:
@@ -214,6 +204,7 @@ class RdsParser:
         self._ticker = Ticker(names)
         self._name: bytes | None = None
         self._lines: list[bytes] = []
+        self._tagged = False  # станция размечает песни сама
         self._station_codec: str | None = None
         self.restart()
 
@@ -224,6 +215,8 @@ class RdsParser:
         self._ab: int | None = None
         self._held: list[tuple[int, int | None]] = []
         self._text: bytes | None = None
+        self._song: str | None = None
+        self._song_wait = 0
         self._redsea_text = ""
         self._same_pi, self._same_program, self._same_traffic = _Repeated(3), _Repeated(3), _Repeated(3)
 
@@ -308,6 +301,11 @@ class RdsParser:
         text = self._decode(data).strip() if data else ""
         return Event("text", text, raw=data.hex(), confirmed=False) if data and text else None
 
+    def finish(self) -> list[Event]:
+        """Песня, для которой разметка так и не пришла."""
+        song, self._song = self._song, None
+        return [Event("track", song)] if song and not self._tagged else []
+
     def _tag(self, data: str) -> str | None:
         """Метка RT+ указывает место в тексте. Берём это место из подтверждённого текста."""
         if not self._text:
@@ -352,6 +350,8 @@ class RdsParser:
             self._text = data
             if text := self._decode(data).strip():
                 events.append(Event("text", text, raw=data.hex()))
+                if not self._tagged and not self._song and (song := find_song(text, self.ps)):
+                    self._song, self._song_wait = song, SONG_DELAY
         plus = group.get("radiotext_plus")
         if isinstance(plus, dict) and plus.get("item_running"):
             tags = {t.get("content-type"): self._tag(t["data"]) for t in plus.get("tags", []) if t.get("data")}
@@ -361,4 +361,9 @@ class RdsParser:
             if artist or title:
                 text = " - ".join(x for x in (artist, title) if x)
                 events.append(Event("track", text, artist, title))
+                self._tagged = True
+        if self._song:
+            self._song_wait -= 1
+            if self._tagged or self._song_wait <= 0:
+                events += self.finish()
         return events

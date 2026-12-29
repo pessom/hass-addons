@@ -20,6 +20,7 @@ from .windows import choose_center, plan_windows
 log = logging.getLogger(__name__)
 
 WIDE_RATE = 2_394_000  # частота захвата для sdr-core
+MPX_RATE = 171_000
 SAMPLE_RATE = "171k"  # родная частота redsea, без передискретизации
 STALL_SECONDS = 8.0
 _CAUSE = re.compile(r"no supported|fail|error|busy|denied|unable", re.IGNORECASE)
@@ -40,6 +41,10 @@ class Receiver(Protocol):
 
     def rds(self, window: Sequence[int], gain: str | None = None) -> AsyncIterator[tuple[int, dict[str, Any]]]:
         """Пакеты RDS вместе с частотой станции."""
+        ...
+
+    def samples(self, window: Sequence[int], gain: str | None = None) -> AsyncIterator[bytes]:
+        """Демодулированный сигнал станций вперемежку: s16le, 171 кГц."""
         ...
 
 
@@ -138,17 +143,23 @@ class RtlReceiver:
             await process.stop()
 
     @staticmethod
-    async def _pump(source: _Process, target: _Process, tuner: _Process) -> None:
-        """Передаёт сэмплы в redsea. Если приёмник выдернуть, программы драйвера не завершаются,
-        а замолкают, поэтому следим за потоком сами. Функция завершается только ошибкой."""
-        assert source.process.stdout and target.process.stdin
+    async def _read(source: _Process, tuner: _Process) -> bytes:
+        """Очередные сэмплы. Если приёмник выдернуть, программы драйвера не завершаются,
+        а замолкают, поэтому следим за потоком сами."""
+        assert source.process.stdout
+        try:
+            chunk = await asyncio.wait_for(source.process.stdout.read(65536), STALL_SECONDS)
+        except asyncio.TimeoutError:
+            raise await tuner.failure("нет данных от приёмника") from None
+        if not chunk:
+            raise await (tuner if tuner.tail or source is tuner else source).failure("неожиданно завершился")
+        return chunk
+
+    async def _pump(self, source: _Process, target: _Process, tuner: _Process) -> None:
+        """Передаёт сэмплы в redsea. Завершается только ошибкой."""
+        assert target.process.stdin
         while True:
-            try:
-                chunk = await asyncio.wait_for(source.process.stdout.read(65536), STALL_SECONDS)
-            except asyncio.TimeoutError:
-                raise await tuner.failure("нет данных от приёмника") from None
-            if not chunk:
-                raise await (tuner if tuner.tail or source is tuner else source).failure("неожиданно завершился")
+            chunk = await self._read(source, tuner)
             try:
                 target.process.stdin.write(chunk)
                 await target.process.stdin.drain()
@@ -202,6 +213,16 @@ class RtlReceiver:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             # Сначала тюнер: следующий запуск возможен, только когда он отпустит USB.
+            for process in reversed(started):
+                await process.stop()
+
+    async def samples(self, window: Sequence[int], gain: str | None = None) -> AsyncIterator[bytes]:
+        started: list[_Process] = []
+        try:
+            source, tuner = await self._start_tuner(window, gain, started)
+            while True:
+                yield await self._read(source, tuner)
+        finally:
             for process in reversed(started):
                 await process.stop()
 
@@ -271,6 +292,11 @@ class SimulatedReceiver:
                     for group in self._groups(khz, turn):
                         yield khz, group
             turn += 1
+
+    async def samples(self, window: Sequence[int], gain: str | None = None) -> AsyncIterator[bytes]:
+        while True:
+            await asyncio.sleep(self.delay)
+            yield bytes(65536)
 
     def _groups(self, khz: int, turn: int) -> list[dict[str, Any]]:
         pi, name, program, songs = self.STATIONS[khz]

@@ -1,5 +1,11 @@
 <!-- https://developers.home-assistant.io/docs/add-ons/presentation#keeping-a-changelog -->
 
+## 0.2.0-ha6
+
+- Songs are recognised in plain radio texts such as `On air: … - …` and `Station | … - …`
+- `stations: found` and `saved` also include the stations whose RDS was received during the last 30 days, and leave out frequencies without RDS in three surveys in a row; those are checked again once a week
+- New `record` step: saves the demodulated signal of stations as a WAV file, which can be downloaded from the page
+
 ## 0.2.0-ha5
 
 - The artist is taken from the radio text when the station marks only the title of the song

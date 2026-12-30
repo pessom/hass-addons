@@ -1,5 +1,11 @@
 <!-- https://developers.home-assistant.io/docs/add-ons/presentation#keeping-a-changelog -->
 
+## 0.3.0-ha3
+
+- When the dongle accepts commands but sends no data, it is reset over USB
+- `watch` is not stopped by receiver failures any more: it tries again with a growing pause, at most 5 minutes
+- The page and the log advise to replug the dongle when the reset does not help
+
 ## 0.3.0-ha2
 
 - `redsea`, its libraries and the `decoder` option are removed: RDS is always decoded by `sdr-core`

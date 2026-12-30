@@ -11,7 +11,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from sdrscan.app import App
 from sdrscan.config import parse_jobs
 from sdrscan.engine import Engine
-from sdrscan.receiver import ReceiverError, SimulatedReceiver
+from sdrscan.receiver import ReceiverError, ReceiverStalled, SimulatedReceiver
 from sdrscan.store import Store
 from sdrscan.web import create_web
 
@@ -38,7 +38,13 @@ class Radio(SimulatedReceiver):
     def __init__(self):
         super().__init__(delay=0.005)
         self.busy, self.visited, self.fail, self.gains = False, [], 0, []
+        self.error, self.resets = ReceiverError("нет приёмника"), 0
         self.shares = {}  # усиление: какую долю пакетов принимать
+
+    async def recover(self):
+        assert not self.busy, "сброс во время приёма"
+        self.resets += 1
+        return True
 
     async def rds(self, window, gain=None):
         assert not self.busy, "приёмник занят"
@@ -48,7 +54,7 @@ class Radio(SimulatedReceiver):
             self.visited += window
             if self.fail:
                 self.fail -= 1
-                raise ReceiverError("нет приёмника")
+                raise self.error
             received = 0.0
             async for group in super().rds(window, gain):
                 received += self.shares.get(gain, 1.0)
@@ -136,10 +142,38 @@ def test_failures():
         await until(lambda: store.messages())
         engine.stop("watch")
         await until(lambda: engine.current is None)
+        assert radio.resets == 0
+        radio.fail = 100
+        engine.submit(jobs["gains"], "manual")  # разовая джоба не повторяется
+        await until(lambda: store.runs()[0]["status"] == "failed")
+        assert store.runs()[0]["error"] == "нет приёмника" and radio.fail == 99
+    scenario(body)
+
+
+def test_watch_survives_a_long_failure(monkeypatch, caplog):
+    monkeypatch.setattr("sdrscan.engine.RETRY_MAX_SECONDS", 0.02)
+    caplog.set_level(logging.INFO, "sdrscan")
+
+    async def body(engine, store, radio, jobs):
+        radio.fail, radio.error = 30, ReceiverStalled("нет данных")
+        engine.submit(jobs["watch"], "manual")
+        await until(lambda: radio.resets == 3)
+        assert "выньте его из USB" in engine.current.detail
+        await until(lambda: "приём восстановлен" in caplog.messages and store.messages())
+        assert radio.resets == 30 and statuses(store)["watch"] == "running"
+        assert sum(m.startswith("сбой приёмника") for m in caplog.messages) == 8  # 1-6, 12 и 24
+        engine.stop("watch")
+        await until(lambda: engine.current is None)
         radio.fail = 100
         engine.submit(jobs["watch"], "manual")
-        await until(lambda: statuses(store) and store.runs()[0]["status"] == "failed")
-        assert store.runs()[0]["error"] == "нет приёмника"
+        await until(lambda: radio.resets == 35)
+        engine.stop("watch")  # остановить можно и во время сбоя
+        await until(lambda: engine.current is None)
+        assert store.runs()[0]["status"] == "stopped"
+        radio.fail, resets = 1, radio.resets
+        engine.submit(jobs["gains"], "manual")
+        await until(lambda: store.runs()[0]["status"] == "failed")
+        assert radio.resets == resets + 1
     scenario(body)
 
 

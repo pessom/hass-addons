@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .config import Job, RdsStep, RecordStep, ScanStep, WatchStep
 from .rds import Event, Meter, RdsParser
-from .receiver import MPX_RATE, Receiver, ReceiverError
+from .receiver import MPX_RATE, Receiver, ReceiverError, ReceiverStalled
 from .songs import find_song
 from .spectrum import find_stations
 from .store import Store
@@ -22,7 +22,7 @@ from .store import Store
 log = logging.getLogger(__name__)
 
 REPEAT_SECONDS = 600.0  # тот же текст позже этого срока считается новым появлением
-WATCH_ATTEMPTS = 5
+RETRY_MAX_SECONDS = 300.0
 QUALITY_SAVE_SECONDS = 10.0
 GAIN_MAX_AGE = 7 * 86400.0  # через неделю усиление подбирается заново
 SCAN_GAIN = "30"  # для сканирования при gain: best; на автоусилении приёмник перегружается
@@ -38,6 +38,13 @@ def _window_name(window: Sequence[int]) -> str:
     if len(window) == 1:
         return f"{window[0] / 1000:.1f} МГц"
     return f"{window[0] / 1000:.1f}-{window[-1] / 1000:.1f} МГц, станций: {len(window)}"
+
+
+def _failure_note(error: ReceiverError, failures: int) -> str:
+    if not isinstance(error, ReceiverStalled):
+        return str(error)
+    # Первый раз сброс ещё может помочь
+    return "приёмник завис" if failures == 1 else "приёмник завис, выньте его из USB и вставьте обратно"
 
 
 class JobError(RuntimeError):
@@ -188,6 +195,8 @@ class Engine:
             status, error = "failed", str(exception) or type(exception).__name__
             expected = isinstance(exception, (JobError, ReceiverError))
             log.error("джоба %s: %s", run.job.name, error, exc_info=None if expected else exception)
+            if isinstance(exception, ReceiverStalled):
+                await self.receiver.recover()  # чтобы следующая джоба могла работать
         run.task, run.detail, run.listening = None, "", None
         if status == "preempted":
             # Вернётся в очередь и начнётся заново, срок duration при этом не продлевается.
@@ -433,12 +442,20 @@ class Engine:
                     gain = gains[number]
                     run.detail = f"слежение {_window_name(windows[number - 1])}{_gain_note(gain)}"
                     await self._listen(run, stations, recorder, gain, number, len(windows), dwell)
+                    if failures:
+                        log.info("приём восстановлен")
                     failures = 0
                 except ReceiverError as e:
                     # Долгая успешная работа перед сбоем обнуляет счётчик.
                     failures = 1 if loop.time() - started > 60 else failures + 1
-                    if failures >= WATCH_ATTEMPTS:
-                        raise
-                    log.warning("сбой приёмника (%d/%d): %s", failures, WATCH_ATTEMPTS, e)
-                    run.detail = "сбой приёмника, повтор"
-                    await asyncio.sleep(self.retry_delay)
+                    delay = min(self.retry_delay * 2 ** min(failures - 1, 10), RETRY_MAX_SECONDS)
+                    note = _failure_note(e, failures)
+                    run.detail = f"сбой: {note}. Повтор через {delay:.0f} с"
+                    # При долгом сбое не вытесняем из журнала всё остальное: примерно раз в час
+                    if failures <= 6 or failures % 12 == 0:
+                        log.warning("сбой приёмника (%d), повтор через %.0f с: %s", failures, delay, e)
+                        if note != str(e):
+                            log.warning("%s", note)
+                    if isinstance(e, ReceiverStalled):
+                        await self.receiver.recover()
+                    await asyncio.sleep(delay)

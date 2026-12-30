@@ -15,6 +15,7 @@ from typing import Any, Protocol
 
 from .groups import GroupDecoder
 from .spectrum import Spectrum, parse_rtl_power
+from .usb import reset_dongle
 from .windows import choose_center, plan_windows
 
 log = logging.getLogger(__name__)
@@ -28,6 +29,10 @@ _CAUSE = re.compile(r"no supported|fail|error|busy|denied|unable", re.IGNORECASE
 
 class ReceiverError(RuntimeError):
     pass
+
+
+class ReceiverStalled(ReceiverError):
+    """Приёмник открылся, но не присылает данные."""
 
 
 class Receiver(Protocol):
@@ -45,6 +50,10 @@ class Receiver(Protocol):
 
     def samples(self, window: Sequence[int], gain: str | None = None) -> AsyncIterator[bytes]:
         """Демодулированный сигнал станций вперемежку: s16le, 171 кГц."""
+        ...
+
+    async def recover(self) -> bool:
+        """Пробует оживить зависший приёмник. Вызывается, когда он никем не занят."""
         ...
 
 
@@ -74,12 +83,12 @@ class _Process:
         while chunk := await self.process.stderr.read(4096):
             self.tail.extend(s.strip() for s in chunk.decode(errors="replace").splitlines() if s.strip())
 
-    async def failure(self, reason: str) -> ReceiverError:
+    async def failure(self, reason: str, kind: type[ReceiverError] = ReceiverError) -> ReceiverError:
         with suppress(asyncio.TimeoutError):
             await asyncio.wait_for(asyncio.shield(self._stderr), 0.5)
         # Причина бывает в начале вывода, а после неё идёт обычная техническая сводка.
         lines = [line for line in self.tail if _CAUSE.search(line)] or list(self.tail)
-        return ReceiverError(f"{self.name}: {reason}. {' | '.join(lines[-4:])}".strip())
+        return kind(f"{self.name}: {reason}. {' | '.join(lines[-4:])}".strip())
 
     async def _finish(self) -> None:
         """Ждёт завершения. asyncio сообщает о нём, только когда прочитан весь вывод."""
@@ -122,6 +131,9 @@ class RtlReceiver:
             *(["-p", str(self.ppm)] if self.ppm else []),
         ]
 
+    async def recover(self) -> bool:
+        return await asyncio.to_thread(reset_dongle, self.device)
+
     async def spectrum(self, start_khz: int, end_khz: int, integrate: float, gain: str | None = None) -> Spectrum:
         # Запас по краям, чтобы крайние станции попали в спектр целиком.
         band = f"{(start_khz - 200) * 1000}:{(end_khz + 200) * 1000}:25000"
@@ -133,7 +145,7 @@ class RtlReceiver:
             try:
                 output = await asyncio.wait_for(process.process.stdout.read(), integrate + 60)
             except asyncio.TimeoutError:
-                raise await process.failure("сканирование зависло") from None
+                raise await process.failure("сканирование зависло", ReceiverStalled) from None
             code = await process.process.wait()
             points = parse_rtl_power(output.decode(errors="replace"))
             if code or not points:
@@ -150,7 +162,7 @@ class RtlReceiver:
         try:
             chunk = await asyncio.wait_for(source.process.stdout.read(65536), STALL_SECONDS)
         except asyncio.TimeoutError:
-            raise await tuner.failure("нет данных от приёмника") from None
+            raise await tuner.failure("нет данных от приёмника", ReceiverStalled) from None
         if not chunk:
             raise await (tuner if tuner.tail or source is tuner else source).failure("неожиданно завершился")
         return chunk
@@ -271,6 +283,9 @@ class SimulatedReceiver:
 
     def __init__(self, delay: float = 0.3) -> None:
         self.delay, self.gain = delay, "auto"
+
+    async def recover(self) -> bool:
+        return False
 
     async def spectrum(self, start_khz: int, end_khz: int, integrate: float, gain: str | None = None) -> Spectrum:
         await asyncio.sleep(self.delay)

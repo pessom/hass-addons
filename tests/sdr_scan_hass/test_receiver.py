@@ -11,9 +11,9 @@ from contextlib import aclosing
 import pytest
 import rds_signal
 
-from sdrscan import receiver
+from sdrscan import receiver, usb
 from sdrscan.rds import RdsParser
-from sdrscan.receiver import ReceiverError, RtlReceiver, WidebandReceiver
+from sdrscan.receiver import ReceiverError, ReceiverStalled, RtlReceiver, WidebandReceiver
 from sdrscan.windows import choose_center
 
 needs_core = pytest.mark.skipif(
@@ -87,7 +87,7 @@ def test_unplugged_device_is_detected(tool, monkeypatch):
     monkeypatch.setattr(receiver, "STALL_SECONDS", 0.5)
     tool("sdr-core", FAKE_CORE)
     tool("rtl_fm", "sys.stdout.buffer.write(bytes(1000)); sys.stdout.flush(); time.sleep(60)")
-    with pytest.raises(ReceiverError, match="нет данных от приёмника"):
+    with pytest.raises(ReceiverStalled, match="нет данных от приёмника"):
         asyncio.run(collect("auto", lambda e: False))
 
 
@@ -207,7 +207,7 @@ def test_wideband_errors_name_the_cause(tool, monkeypatch):
         run_wideband()
     monkeypatch.setattr(receiver, "STALL_SECONDS", 0.7)
     tool("rtl_sdr", "sys.stdout.buffer.write(bytes(1000)); sys.stdout.flush(); time.sleep(60)")
-    with pytest.raises(ReceiverError, match="нет данных от приёмника"):
+    with pytest.raises(ReceiverStalled, match="нет данных от приёмника"):
         run_wideband()
 
 
@@ -236,6 +236,34 @@ def test_unread_output_does_not_delay_stopping(tool, caplog):
 
     asyncio.run(main())
     assert not caplog.records
+
+
+def test_usb_reset(tmp_path, monkeypatch, caplog):
+    calls = []
+    monkeypatch.setattr(usb, "SYSFS", tmp_path / "sys")
+    monkeypatch.setattr(usb, "NODES", tmp_path / "dev")
+    monkeypatch.setattr(usb.fcntl, "ioctl", lambda fd, *args: calls.append((os.fstat(fd).st_ino, *args)))
+
+    def plug(name, vendor, product, number, serial=None):
+        path = tmp_path / "sys" / name
+        path.mkdir(parents=True)
+        for key, value in dict(idVendor=vendor, idProduct=product, busnum=1, devnum=number, serial=serial).items():
+            if value is not None:
+                (path / key).write_text(f"{value}\n")
+        node = tmp_path / "dev/001" / f"{number:03d}"
+        node.parent.mkdir(parents=True, exist_ok=True)
+        node.touch()
+        return node.stat().st_ino
+    recover = lambda device: asyncio.run(RtlReceiver(device).recover())
+    plug("usb1", "1d6b", "0002", 1)
+    (tmp_path / "sys/1-1:1.0").mkdir()  # интерфейс без номеров
+    assert not recover("0") and not calls
+    first = plug("1-1", "0bda", "2838", 5, "00000001")
+    assert recover("0") and calls == [(first, 0x5514, 0)]
+    second = plug("1-2", "0bda", "2838", 12, "kitchen")
+    assert not recover("0") and recover("kitchen") and calls[1:] == [(second, 0x5514, 0)]
+    (tmp_path / "dev/001/012").unlink()
+    assert not recover("kitchen") and "не удался" in caplog.text
 
 
 def test_automatic_gain_modes_are_not_passed_to_the_driver():

@@ -128,6 +128,15 @@ the text is marked as not confirmed; scrolling by letters needs good reception.
 
 The page also shows the last 500 log lines since the add-on was started.
 
+## The dongle stops responding
+
+Sometimes a dongle accepts commands but sends no data («нет данных от приёмника»),
+for example when it was interrupted while streaming. The add-on resets it over USB,
+and `watch` tries again after 10 seconds, then with a growing pause of at most
+5 minutes. If the reset does not help, unplug the dongle and plug it back in: the
+job continues by itself. With several dongles set `device` to the serial number,
+otherwise the add-on does not know which one to reset.
+
 ## How it works
 
 `rtl_sdr` captures a 2.4 MHz window, `sdr-core` (Rust) separates and demodulates

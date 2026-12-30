@@ -1,5 +1,9 @@
 <!-- https://developers.home-assistant.io/docs/add-ons/presentation#keeping-a-changelog -->
 
+## 0.3.0-ha2
+
+- `redsea`, its libraries and the `decoder` option are removed: RDS is always decoded by `sdr-core`
+
 ## 0.3.0-ha1
 
 - Own RDS decoder in `sdr-core` for weak stations: on recordings of real stations it received up to three times as many blocks as `redsea`

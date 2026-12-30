@@ -14,7 +14,6 @@ from contextlib import suppress
 from typing import Any, Protocol
 
 from .groups import GroupDecoder
-from .rds import decode_bytes
 from .spectrum import Spectrum, parse_rtl_power
 from .windows import choose_center, plan_windows
 
@@ -22,7 +21,7 @@ log = logging.getLogger(__name__)
 
 WIDE_RATE = 2_394_000  # частота захвата для sdr-core
 MPX_RATE = 171_000
-SAMPLE_RATE = "171k"  # такую частоту ждут оба декодера
+SAMPLE_RATE = "171k"  # MPX_RATE для rtl_fm
 STALL_SECONDS = 8.0
 _CAUSE = re.compile(r"no supported|fail|error|busy|denied|unable", re.IGNORECASE)
 
@@ -111,8 +110,8 @@ class _Process:
 class RtlReceiver:
     """Приём по одной станции через rtl_fm."""
 
-    def __init__(self, device: str = "0", gain: str = "auto", ppm: int = 0, decoder: str = "own") -> None:
-        self.device, self.gain, self.ppm, self.decoder = device, gain, ppm, decoder
+    def __init__(self, device: str = "0", gain: str = "auto", ppm: int = 0) -> None:
+        self.device, self.gain, self.ppm = device, gain, ppm
 
     def _tuner(self, gain: str | None) -> list[str]:
         gain = gain or self.gain
@@ -185,11 +184,8 @@ class RtlReceiver:
         started: list[_Process] = []
         tasks: list[asyncio.Task[Any]] = []
         try:
-            own = self.decoder == "own"
-            command = ("sdr-core", f"--rds={len(window)}") if own else (
-                "redsea", "-i", "mpx", "-r", SAMPLE_RATE, "-c", str(len(window)), "--show-raw")
             parsers = {khz: GroupDecoder() for khz in window}
-            decoder = await _Process.start(*command, stdin=asyncio.subprocess.PIPE)
+            decoder = await _Process.start("sdr-core", f"--rds={len(window)}", stdin=asyncio.subprocess.PIPE)
             started.append(decoder)
             source, tuner = await self._start_tuner(window, gain, started)
             pump = asyncio.create_task(self._pump(source, decoder, tuner))
@@ -206,9 +202,8 @@ class RtlReceiver:
                     raise await decoder.failure("неожиданно завершился")
                 try:
                     group = json.loads(data)
-                    khz = window[group.get("channel", 0)]
-                    if own:
-                        group = parsers[khz](group)
+                    khz = window[group["channel"]]
+                    group = parsers[khz](group)
                 except (ValueError, AttributeError, LookupError, TypeError):
                     continue
                 yield khz, group
@@ -258,7 +253,7 @@ class WidebandReceiver(RtlReceiver):
 
 
 def raw_groups(pi: str, name: str, text: str, codec: str = "cp1251") -> list[str]:
-    """Сырые группы 0A и 2A с названием и текстом, как их показывает redsea."""
+    """Сырые группы 0A и 2A с названием и текстом, как их выдаёт sdr-core."""
     ps, rt = name.encode(codec).ljust(8), text.encode(codec)[:63] + b"\r"
     rt = rt.ljust(-(-len(rt) // 4) * 4)
     return [f"{pi} {0x0408 + i:04X} E0E0 {ps[i * 2:i * 2 + 2].hex()}" for i in range(4)] + [
@@ -310,9 +305,7 @@ class SimulatedReceiver:
             {"pi": f"0x{pi}", "raw_data": raw, "prog_type": program, "ta": False}
             for raw in raw_groups(pi, name, text)
         ]
-        plain = {t: decode_bytes(t.encode("cp1251"), None) for t in (text, artist, title)}
-        groups.append({"pi": f"0x{pi}", "radiotext": plain[text], "radiotext_plus": {
-            "item_running": bool(songs), "item_toggle": 0, "tags": [
-                {"content-type": "item.artist", "data": plain[artist]},
-                {"content-type": "item.title", "data": plain[title]}]}})
+        groups.append({"pi": f"0x{pi}", "text_again": True, "radiotext_plus": {"item_running": bool(songs), "tags": [
+            {"content-type": "item.artist", "start": 0, "length": len(artist)},
+            {"content-type": "item.title", "start": len(artist) + 3, "length": len(title)}]}})
         return groups

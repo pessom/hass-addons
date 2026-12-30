@@ -98,13 +98,13 @@ docker build \
   ./<addon>
 ```
 
-`sdr_scan_hass` is an own Python application (`rootfs/opt/sdr-scan`) with a wideband demodulator and an RDS decoder in Rust (`sdr-core`); its tests run inside the built image, with the real redsea decoder: `tests/sdr_scan_hass/run.sh`.
+`sdr_scan_hass` is an own Python application (`rootfs/opt/sdr-scan`) with a wideband demodulator and an RDS decoder in Rust (`sdr-core`); its tests run inside the built image: `tests/sdr_scan_hass/run.sh`.
 
 ## Key conventions
 
 - **`startup: services`** — required for all addons; do not set `boot: auto` (it is the default and the HA add-on linter rejects it)
 - **`backup: cold`** — required for add-ons that keep a database in `/data` (clickhouse, rabbitmq, sdr_scan), so backups are consistent
-- **Base images** are Alpine (`<arch>-base`), except `sdr_scan_hass` (`<arch>-base-debian:trixie`, for the liquid-dsp package needed by redsea) and `liquidsoap_hass`: Liquidsoap is not packaged for Alpine, so it uses `<arch>-base-debian:trixie` with the official Liquidsoap `.deb` and Icecast from `trixie-backports`
+- **Base images** are Alpine (`<arch>-base`), except `sdr_scan_hass` (`<arch>-base-debian:trixie`, for its Rust toolchain and Python packages) and `liquidsoap_hass`: Liquidsoap is not packaged for Alpine, so it uses `<arch>-base-debian:trixie` with the official Liquidsoap `.deb` and Icecast from `trixie-backports`
 - **Ownership of persistent files** must be set by user name (`chown postfix:postfix`), never by numeric id — Alpine assigns system uids dynamically
 - **Add-on files**: every add-on has `DOCS.md` and `translations/en.yaml` (keys must match the `schema`)
 - **Health checks** use the Docker `HEALTHCHECK` directive in the `Dockerfile`; the `watchdog` option in `config.yaml` is obsolete and rejected by the linter

@@ -6,9 +6,6 @@ configuration:
   receiver:
     name: Receiver mode
     description: "wideband: all stations within 2 MHz at once; classic: one station at a time with rtl_fm."
-  decoder:
-    name: RDS decoder
-    description: "own: better with weak stations; redsea: the decoder of the previous versions."
   device:
     name: Device
     description: Index or serial number of the dongle, 0 for a single one.

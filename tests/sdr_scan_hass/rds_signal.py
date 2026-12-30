@@ -1,4 +1,4 @@
-"""Синтезирует сигнал FM-станции с RDS: то, что rtl_fm отдаёт в redsea."""
+"""Синтезирует сигнал FM-станции с RDS: то, что rtl_fm отдаёт в sdr-core."""
 
 import math
 from array import array

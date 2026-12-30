@@ -1,6 +1,7 @@
-"""RtlReceiver с подставными rtl_fm/rtl_power. redsea настоящая, если установлена."""
+"""RtlReceiver с подставными rtl_fm/rtl_power. sdr-core настоящая, если установлена."""
 
 import asyncio
+import json
 import os
 import shutil
 import subprocess
@@ -16,7 +17,7 @@ from sdrscan.receiver import ReceiverError, RtlReceiver, WidebandReceiver
 from sdrscan.windows import choose_center
 
 needs_core = pytest.mark.skipif(
-    not all(map(shutil.which, ("redsea", "sdr-core", "fm_synth"))), reason="нет redsea, sdr-core или fm_synth")
+    not all(map(shutil.which, ("sdr-core", "fm_synth"))), reason="нет sdr-core или fm_synth")
 
 
 @pytest.fixture
@@ -30,10 +31,9 @@ def tool(tmp_path, monkeypatch):
     return make
 
 
-async def collect(charset, enough, decoder="redsea", limit=20):
+async def collect(charset, enough, limit=20):
     parser, events = RdsParser(charset), []
-    async with asyncio.timeout(limit), aclosing(
-            RtlReceiver(decoder=decoder).rds([101_200])) as groups:
+    async with asyncio.timeout(limit), aclosing(RtlReceiver().rds([101_200])) as groups:
         async for _, group in groups:
             events += parser.feed(group)
             if enough(events):
@@ -47,12 +47,11 @@ def transmit(tool, tmp_path, groups):
 
 
 @needs_core
-@pytest.mark.parametrize("decoder", ["own", "redsea"])
-def test_latin_song_with_rtplus(tool, tmp_path, decoder):
+def test_latin_song_with_rtplus(tool, tmp_path):
     text = b"Nova - First Light"
     transmit(tool, tmp_path, rds_signal.ps_groups(b"ROCK FM") + 2 * rds_signal.text_groups(text)
              + 2 * rds_signal.rtplus_groups([(4, 0, 4), (1, 7, 11)]))
-    parser, events = asyncio.run(collect("auto", lambda e: {"text", "track"} <= {x.kind for x in e}, decoder))
+    parser, events = asyncio.run(collect("auto", lambda e: {"text", "track"} <= {x.kind for x in e}))
     assert parser.pi == "0x7201"
     found = {e.kind: e for e in events}
     assert found["text"].text == text.decode() and bytes.fromhex(found["text"].raw) == text
@@ -60,23 +59,25 @@ def test_latin_song_with_rtplus(tool, tmp_path, decoder):
 
 
 @needs_core
-@pytest.mark.parametrize("decoder", ["own", "redsea"])
-def test_cyrillic_cp1251(tool, tmp_path, decoder):
+def test_cyrillic_cp1251(tool, tmp_path):
     text = "Анна - Утро".encode("cp1251")
     transmit(tool, tmp_path, rds_signal.ps_groups("РАДИО".encode("cp1251")) + 2 * rds_signal.text_groups(text)
              + 2 * rds_signal.rtplus_groups([(4, 0, 4), (1, 7, 4)]))
-    parser, events = asyncio.run(collect("auto", lambda e: {"text", "track", "name"} <= {x.kind for x in e}, decoder))
+    parser, events = asyncio.run(collect("auto", lambda e: {"text", "track", "name"} <= {x.kind for x in e}))
     found = {e.kind: e for e in events}
     assert found["text"].text == "Анна - Утро"
     assert (found["track"].artist, found["track"].title) == ("Анна", "Утро")
     assert parser.ps == "РАДИО"
 
 
-FAKE_REDSEA = "for line in sys.stdin.buffer: pass"
+# Разделяет станции или молча декодирует, смотря с каким ключом запущена
+FAKE_CORE = """split = sys.argv[1].startswith('--offsets=')
+while data := sys.stdin.buffer.read1(65536):
+    if split: sys.stdout.buffer.write(data); sys.stdout.flush()"""
 
 
 def test_missing_device(tool):
-    tool("redsea", FAKE_REDSEA)
+    tool("sdr-core", FAKE_CORE)
     tool("rtl_fm", "sys.exit('No supported devices found.')")
     with pytest.raises(ReceiverError, match="No supported devices"):
         asyncio.run(collect("auto", lambda e: False))
@@ -84,7 +85,7 @@ def test_missing_device(tool):
 
 def test_unplugged_device_is_detected(tool, monkeypatch):
     monkeypatch.setattr(receiver, "STALL_SECONDS", 0.5)
-    tool("redsea", FAKE_REDSEA)
+    tool("sdr-core", FAKE_CORE)
     tool("rtl_fm", "sys.stdout.buffer.write(bytes(1000)); sys.stdout.flush(); time.sleep(60)")
     with pytest.raises(ReceiverError, match="нет данных от приёмника"):
         asyncio.run(collect("auto", lambda e: False))
@@ -92,7 +93,7 @@ def test_unplugged_device_is_detected(tool, monkeypatch):
 
 def test_processes_are_stopped_on_timeout(tool, tmp_path):
     pid = tmp_path / "pid"
-    tool("redsea", FAKE_REDSEA)
+    tool("sdr-core", FAKE_CORE)
     tool("rtl_fm", f"open({str(pid)!r}, 'w').write(str(os.getpid()))\n"
                    "while True: sys.stdout.buffer.write(bytes(1000)); time.sleep(0.01)")
     with pytest.raises(TimeoutError):
@@ -102,13 +103,13 @@ def test_processes_are_stopped_on_timeout(tool, tmp_path):
 
 
 def test_switching_stations_does_not_leak_descriptors(tool):
-    tool("redsea", """while True: print('{"pi": "0x1"}')""")
+    tool("sdr-core", """while True: print('{"channel":0,"pi":"0x0001","raw_data":"0001 0408 E0E0 4142"}')""")
     tool("rtl_fm", "while True: sys.stdout.buffer.write(bytes(65536))")
 
     async def main():
         counts = []
         for _ in range(6):
-            async with aclosing(RtlReceiver(decoder="redsea").rds([101_200])) as groups:
+            async with aclosing(RtlReceiver().rds([101_200])) as groups:
                 await anext(groups)
             await asyncio.sleep(0.05)
             counts.append(len(os.listdir("/dev/fd")))
@@ -133,8 +134,7 @@ def test_spectrum(tool, tmp_path):
 
 
 @needs_core
-@pytest.mark.parametrize("decoder", ["own", "redsea"])
-def test_wideband_receives_all_stations(tool, tmp_path, decoder):
+def test_wideband_receives_all_stations(tool, tmp_path):
     """Полная цепочка на синтетическом эфире: соседи в 200 кГц и станция без RDS."""
     window, songs, sources = [102_300, 102_500, 102_900, 103_700], {}, []
     center = choose_center(window)
@@ -154,7 +154,7 @@ def test_wideband_receives_all_stations(tool, tmp_path, decoder):
 
     async def main():
         parsers, texts = {khz: RdsParser() for khz in window}, {}
-        async with asyncio.timeout(30), aclosing(WidebandReceiver("0", "20", decoder=decoder).rds(window)) as groups:
+        async with asyncio.timeout(30), aclosing(WidebandReceiver("0", "20").rds(window)) as groups:
             async for khz, group in groups:
                 texts.update({khz: e.text for e in parsers[khz].feed(group) if e.kind == "text"})
                 if len(texts) == 3 and all(parsers[k].ps for k in texts):
@@ -167,7 +167,7 @@ def test_wideband_receives_all_stations(tool, tmp_path, decoder):
 
 @needs_core
 def test_recorded_signal_is_decodable(tool, tmp_path):
-    """Запись, которую сделает шаг record, читается redsea."""
+    """Запись, которую сделает шаг record, читается декодером."""
     window, mpx = [102_300, 103_700], tmp_path / "mpx"
     mpx.write_bytes(rds_signal.modulate(6 * rds_signal.ps_groups(b"FM ONE")))
     center = choose_center(window)
@@ -185,26 +185,22 @@ def test_recorded_signal_is_decodable(tool, tmp_path):
                 if len(data) >= 3 * 171_000 * 4:
                     return data
 
-    decoded = subprocess.run(["redsea", "-i", "mpx", "-r", "171k", "-c", "2"], input=asyncio.run(main()),
-                             capture_output=True, check=True).stdout.decode()
-    assert {'"channel":0', '"channel":1'} <= {part for part in decoded.replace("}", ",").replace("{", ",").split(",")}
-    assert "FM ONE" in decoded
-
-
-FAKE_CORE = "while data := sys.stdin.buffer.read1(65536): sys.stdout.buffer.write(data); sys.stdout.flush()"
+    decoded = subprocess.run(["sdr-core", "--rds=2"], input=asyncio.run(main()), capture_output=True, check=True).stdout
+    parsers = [RdsParser(), RdsParser()]
+    for group in map(json.loads, decoded.splitlines()):
+        parsers[group["channel"]].feed(group)
+    assert [p.ps for p in parsers] == ["FM ONE", "FM ONE"]
 
 
 def run_wideband(limit=20):
     async def main():
-        async with asyncio.timeout(limit), aclosing(
-                WidebandReceiver(decoder="redsea").rds([101_200, 102_000])) as groups:
+        async with asyncio.timeout(limit), aclosing(WidebandReceiver().rds([101_200, 102_000])) as groups:
             async for _ in groups:
                 pass
     asyncio.run(main())
 
 
 def test_wideband_errors_name_the_cause(tool, monkeypatch):
-    tool("redsea", FAKE_REDSEA)
     tool("sdr-core", FAKE_CORE)
     tool("rtl_sdr", "sys.exit('No supported devices found.')")
     with pytest.raises(ReceiverError, match="rtl_sdr: .*No supported devices"):
@@ -217,13 +213,12 @@ def test_wideband_errors_name_the_cause(tool, monkeypatch):
 
 def test_wideband_stops_every_process(tool, tmp_path):
     pid = "open({!r}, 'w').write(str(os.getpid()))\n"
-    tool("redsea", FAKE_REDSEA)
-    tool("sdr-core", pid.format(str(tmp_path / "core")) + FAKE_CORE)
+    tool("sdr-core", f"open({str(tmp_path)!r} + '/core' + sys.argv[1][:5], 'w').write(str(os.getpid()))\n" + FAKE_CORE)
     tool("rtl_sdr", pid.format(str(tmp_path / "sdr")) + "while True: sys.stdout.buffer.write(bytes(65536)); time.sleep(0.01)")
     before = len(os.listdir("/dev/fd"))
     with pytest.raises(TimeoutError):
         run_wideband(1.5)
-    for name in ("core", "sdr"):
+    for name in ("core--off", "core--rds", "sdr"):
         with pytest.raises(ProcessLookupError):
             os.kill(int((tmp_path / name).read_text()), 0)
     assert len(os.listdir("/dev/fd")) <= before

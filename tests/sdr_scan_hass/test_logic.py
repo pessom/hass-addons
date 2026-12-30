@@ -171,8 +171,9 @@ def test_text_without_terminator():
 
 def test_tags_are_taken_from_the_confirmed_text():
     p = RdsParser()
-    tags = [{"content-type": "item.artist", "data": "N[va"}, {"content-type": "item.title", "data": "First Light"}]
-    group = {"radiotext": "N[va - First Light", "radiotext_plus": {"item_running": True, "tags": tags}}
+    tags = [{"content-type": "item.artist", "start": 0, "length": 4},
+            {"content-type": "item.title", "start": 7, "length": 11}]
+    group = {"text_again": True, "radiotext_plus": {"item_running": True, "tags": tags}}
     assert p.feed(group) == []
     send(p, text="Nova - First Light", times=2)
     track = p.feed(group)[-1]
@@ -180,7 +181,8 @@ def test_tags_are_taken_from_the_confirmed_text():
     group["radiotext_plus"]["item_running"] = False
     assert all(e.kind != "track" for e in p.feed(group))
     group["radiotext_plus"]["item_running"] = True
-    group["radiotext"] = "Something else now"  # следующий текст ещё не подтверждён
+    assert any(e.kind == "track" for e in p.feed(group))
+    send(p, text="Something else now")  # следующий текст ещё не подтверждён
     assert all(e.kind != "track" for e in p.feed(group))
 
 
@@ -310,8 +312,8 @@ def test_artist_from_text(text, title, artist):
 def test_track_with_title_only():
     parser, text = RdsParser(), "Mix FM | Bass Persuades  - Miley Cyrus"
     send(parser, "MIX FM", text, 3)
-    group = {"radiotext": text, "radiotext_plus": {
-        "item_running": True, "tags": [{"content-type": "item.title", "data": "Bass Persuades"}]}}
+    group = {"radiotext_plus": {
+        "item_running": True, "tags": [{"content-type": "item.title", "start": 9, "length": 14}]}}
     event = next(e for e in parser.feed(group) if e.kind == "track")
     assert (event.text, event.artist, event.title) == (
         "Miley Cyrus - Bass Persuades", "Miley Cyrus", "Bass Persuades")
@@ -338,7 +340,7 @@ def test_song_in_text(text, song):
 
 def test_song_waits_for_tags():
     text, plus = "Mix FM | Homewrecker - Sombr", {"item_running": True, "tags": [
-        {"content-type": "item.title", "data": "Homewrecker"}]}
+        {"content-type": "item.title", "start": 9, "length": 11}]}
     songs = lambda events: [(e.text, e.artist) for e in events if e.kind == "track"]
     untagged = RdsParser()
     assert songs(send(untagged, "MIX FM", text, 3)) == []
@@ -347,7 +349,7 @@ def test_song_waits_for_tags():
     send(short, "MIX FM", text, 3)
     assert songs(short.finish()) == [("Homewrecker - Sombr", None)] and short.finish() == []
     tagged = RdsParser()
-    events = send(tagged, "MIX FM", text, 3) + tagged.feed({"radiotext": text, "radiotext_plus": plus})
+    events = send(tagged, "MIX FM", text, 3) + tagged.feed({"radiotext_plus": plus})
     events += send(tagged, "MIX FM", text, 20) + tagged.finish()
     assert songs(events) == [("Sombr - Homewrecker", "Sombr")]
 
@@ -379,25 +381,25 @@ def test_record_step():
             job(f"[{{record: {bad}}}]")
 
 
-def own(raw):
+def raw_group(raw):
     return {"raw_data": raw}
 
 
-def test_own_groups():
+def test_group_fields():
     decode = GroupDecoder()
-    assert decode(own("7201 0558 E0E0 524F"))["prog_type"] == "Pop music" and decode(own("7201 0558 E0E0 524F"))["ta"]
-    assert not decode(own("7201 0548 E0E0 524F"))["ta"]
-    assert "prog_type" not in decode(own("7201 ---- E0E0 524F"))
-    assert "ta" not in decode(own("7201 2540 E0E0 524F"))
+    assert decode(raw_group("7201 0558 E0E0 524F"))["prog_type"] == "Pop music" and decode(raw_group("7201 0558 E0E0 524F"))["ta"]
+    assert not decode(raw_group("7201 0548 E0E0 524F"))["ta"]
+    assert "prog_type" not in decode(raw_group("7201 ---- E0E0 524F"))
+    assert "ta" not in decode(raw_group("7201 2540 E0E0 524F"))
 
 
-def test_own_rtplus_marks_the_song():
+def test_rtplus_marks_the_song():
     text = "Mix FM | Homewrecker - Sombr"
     decode, parser, events = GroupDecoder(), RdsParser(), []
 
     def feed(groups):
         for group in groups:
-            events.extend(parser.feed(decode(own(" ".join(f"{b:04X}" for b in group)))))
+            events.extend(parser.feed(decode(raw_group(" ".join(f"{b:04X}" for b in group)))))
     tags = rds_signal.rtplus_groups([(1, 9, 11), (4, 23, 5)])
     feed(2 * (rds_signal.ps_groups(b"MIX FM") + rds_signal.text_groups(text.encode()) + tags) + 2 * tags[1:])
     tracks = {(e.artist, e.title) for e in events if e.kind == "track"}
@@ -480,7 +482,7 @@ def test_detects_language(codec, text):
     assert detect_codec(text.encode(codec)) == codec
 
 
-def test_western_text_is_left_to_redsea():
+def test_western_text_uses_the_rds_table():
     for data in (b"ANT1 RADIO 102,7", b"Beyonc\x82 - Halo", b"\xc1\xc2", b""):
         assert detect_codec(data) is None
 

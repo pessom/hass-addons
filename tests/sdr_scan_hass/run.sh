@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # Builds sdr_scan_hass and runs its unit tests inside the image, so they use the
-# packaged Python libraries and the real redsea decoder.
+# packaged Python libraries and the real sdr-core.
 #
 # Usage: tests/sdr_scan_hass/run.sh
 # Environment:
@@ -33,7 +33,7 @@ docker run --rm --entrypoint /bin/bash -v "${TOOLS}:/tools" -w /src/sdr-core "${
 docker run --rm --entrypoint /bin/bash -e PYTHONDONTWRITEBYTECODE=1 \
     -v "${ROOT_DIR}:/repo:ro" -v "${TOOLS}:/tools:ro" -w /repo "${IMAGE}" -euc '
         export PATH="/tools:${PATH}"
-        command -v redsea sdr-core fm_synth
+        command -v sdr-core fm_synth
         apt-get update -qq
         apt-get install -y -qq --no-install-recommends python3-pytest > /dev/null
         python3 -m pytest -q -rs -p no:cacheprovider tests/sdr_scan_hass

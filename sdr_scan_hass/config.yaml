@@ -1,5 +1,5 @@
 ---
-version: 0.3.0-ha1
+version: 0.3.0-ha2
 slug: sdr_scan_hass
 name: SDR Scan
 description: >-
@@ -21,7 +21,6 @@ map:
 options:
   log_level: info
   receiver: wideband
-  decoder: own
   device: "0"
   gain: auto
   ppm: 0
@@ -29,7 +28,6 @@ options:
 schema:
   log_level: list(debug|info|warning|error)
   receiver: list(wideband|classic)
-  decoder: list(own|redsea)
   device: str
   gain: match(^(auto|best|[0-9]{1,2}([.][0-9])?)$)
   ppm: int(-200,200)

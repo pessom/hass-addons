@@ -21,7 +21,6 @@ create entities in Home Assistant.
 |---|---|
 | `log_level` | `debug`, `info`, `warning` or `error`. |
 | `receiver` | `wideband` (default) receives all stations within 2 MHz at once, `classic` one station at a time with `rtl_fm`. |
-| `decoder` | `own` (default) is better with weak stations, `redsea` is the decoder of the previous versions. |
 | `device` | Index or serial number of the dongle, `0` for a single one. |
 | `gain` | `auto`, `best` or tuner gain in dB, e.g. `19.7`. `auto` is often poor in the `wideband` mode, use `best` or try `20`, `30` and `40`. |
 | `ppm` | Frequency correction, usually `0` for RTL-SDR Blog V4. |
@@ -62,8 +61,8 @@ counted from the first start.
   (default) switches between the windows every `dwell`, and `mode: parallel`
   stops the job with an error.
 
-- `record` saves the demodulated signal (171 kHz, one channel per station) to
-  compare RDS decoders: `stations` (a list), `duration` (default `60s`, at most
+- `record` saves the demodulated signal (171 kHz, one channel per station) for
+  the analysis of the reception: `stations` (a list), `duration` (default `60s`, at most
   `5m`). The WAV files take 20 MB per minute and station, appear on the page and
   in the `records` folder next to `jobs.yaml`, and are not deleted automatically.
 
@@ -134,8 +133,7 @@ The page also shows the last 500 log lines since the add-on was started.
 `rtl_sdr` captures a 2.4 MHz window, `sdr-core` (Rust) separates and demodulates
 its stations and decodes their RDS. The decoder looks one second ahead to find the
 carrier and the clock, and corrects errors by the reliability of every bit, so data
-appear about a second later. [redsea](https://github.com/windytan/redsea) can be
-used instead with `decoder: redsea`.
+appear about a second later.
 All stations of a window share one `gain`: a very strong station may make the
 weaker ones worse, so use `gain: best`.
 

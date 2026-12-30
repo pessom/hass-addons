@@ -1,9 +1,7 @@
-"""Превращает поток групп от sdr-core или redsea в события: текст, трек, трафик, тип программы.
+"""Превращает поток групп от sdr-core в события: текст, трек, трафик, тип программы.
 
-При слабом сигнале исправление ошибок иногда даёт неверные данные, а redsea
-повторяет однажды принятое название с каждым пакетом. Поэтому тексты собираются
-здесь из сырых групп, и символ считается верным, когда дважды подряд пришёл
-одинаковым. Кроме таблицы RDS поддерживаются cp1251 и cp1253: так часть станций
+При слабом сигнале исправление ошибок иногда даёт неверные данные. Поэтому символ
+считается верным, когда дважды подряд пришёл одинаковым. Кроме таблицы RDS поддерживаются cp1251 и cp1253: так часть станций
 передаёт кириллицу и греческий.
 """
 
@@ -217,7 +215,6 @@ class RdsParser:
         self._text: bytes | None = None
         self._song: str | None = None
         self._song_wait = 0
-        self._redsea_text = ""
         self._same_pi, self._same_program, self._same_traffic = _Repeated(3), _Repeated(3), _Repeated(3)
 
     def _collect(self, raw: str) -> None:
@@ -314,22 +311,6 @@ class RdsParser:
         cuts_word = any(0 < at < len(text) and text[at - 1].isalnum() and text[at].isalnum() for at in (start, end))
         return None if cuts_word or end > len(text) else text[start:end].strip() or None
 
-    def _tag(self, tag: dict[str, Any]) -> str | None:
-        if "start" in tag:
-            return self._marked(tag["start"], tag["length"])
-        return self._find(tag["data"]) if tag.get("data") else None
-
-    def _find(self, data: str) -> str | None:
-        """Метка RT+ указывает место в тексте. Берём это место из подтверждённого текста."""
-        if not self._text:
-            return None
-        plain, fixed, source = decode_bytes(self._text, None), self._decode(self._text), self._redsea_text
-        at = source.find(data)
-        same = sum(a == b for a, b in zip(plain, source))
-        if at < 0 or len(source) != len(plain) or same < 0.8 * len(plain):
-            return None  # у redsea ещё прежний или уже следующий текст
-        return fixed[at:at + len(data)].strip() or None
-
     def feed(self, group: dict[str, Any]) -> list[Event]:
         events: list[Event] = []
         if group.get("pi") and self._same_pi(group["pi"]):
@@ -355,11 +336,9 @@ class RdsParser:
             self.traffic = bool(group["ta"])
             if self.traffic:
                 events.append(Event("traffic", "Дорожное объявление"))
-        if group.get("radiotext"):
-            self._redsea_text = group["radiotext"].rstrip()
         data = self._rt.content()
         # Повтор прежнего текста тоже событие: его отбросит или запишет настройка save.
-        if data and (data != self._text or group.get("radiotext") or group.get("text_again")):
+        if data and (data != self._text or group.get("text_again")):
             self._text = data
             if text := self._decode(data).strip():
                 events.append(Event("text", text, raw=data.hex()))
@@ -367,7 +346,7 @@ class RdsParser:
                     self._song, self._song_wait = song, SONG_DELAY
         plus = group.get("radiotext_plus")
         if isinstance(plus, dict) and plus.get("item_running"):
-            tags = {t.get("content-type"): self._tag(t) for t in plus.get("tags", [])}
+            tags = {t["content-type"]: self._marked(t["start"], t["length"]) for t in plus["tags"]}
             artist, title = tags.get("item.artist"), tags.get("item.title")
             if title and not artist:
                 artist = find_artist(self.text, title)

@@ -27,7 +27,6 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--ppm", type=int, default=0, help="поправка частоты")
     p.add_argument("--receiver", default="wideband", choices=["wideband", "classic"],
                    help="wideband: все станции окна сразу, classic: по одной через rtl_fm")
-    p.add_argument("--decoder", default="own", choices=["own", "redsea"], help="декодер RDS")
     p.add_argument("--history-days", type=int, default=180, help="сколько дней хранить историю")
     p.add_argument("--log-level", default="info", choices=["debug", "info", "warning", "error"])
     p.add_argument("--host", default="127.0.0.1")
@@ -41,8 +40,7 @@ async def serve(args: argparse.Namespace) -> None:
     args.data.mkdir(parents=True, exist_ok=True)
     store = Store(args.data / "sdr-scan.db")
     kind = WidebandReceiver if args.receiver == "wideband" else RtlReceiver
-    receiver = SimulatedReceiver() if args.simulate else kind(
-        args.device, args.gain, args.ppm, args.decoder)
+    receiver = SimulatedReceiver() if args.simulate else kind(args.device, args.gain, args.ppm)
     engine = Engine(receiver, store, args.records or args.jobs.parent / "records")
     app = App(engine, store, args.jobs, args.history_days)
     logging.getLogger().addHandler(app.log_buffer)

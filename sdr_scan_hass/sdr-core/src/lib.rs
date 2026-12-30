@@ -201,7 +201,7 @@ pub fn unpack(bytes: &[u8], re: &mut Vec<f32>, im: &mut Vec<f32>) {
     }
 }
 
-/// Записывает отсчёты станций вперемежку, как их ждёт `redsea --channels`.
+/// Записывает отсчёты станций вперемежку, как их ждёт `sdr-core --rds`.
 pub fn interleave(stations: &[Station], output: &mut Vec<u8>) {
     output.clear();
     let length = stations.iter().map(|s| s.output.len()).min().unwrap_or(0);

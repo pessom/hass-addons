@@ -33,6 +33,7 @@ td.mono { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 9ch; }
 #log { max-height: 60vh; overflow: auto; }
 #log div { white-space: pre-wrap; overflow-wrap: anywhere; }
 a { color: var(--accent); }
+#database-state { margin: 0; }
 #empty { margin: 10px 0 0; }
 #records { margin: 0; padding-left: 20px; }
 #more, #song-more { margin-top: 10px; }

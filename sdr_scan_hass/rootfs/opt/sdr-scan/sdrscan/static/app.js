@@ -233,6 +233,7 @@ async function refresh() {
     showError(status.config_error && `Ошибка в jobs.yaml: ${status.config_error}`);
     renderNow(status);
     renderJobs(status.jobs);
+    if (!uploading) $("database-state").textContent = status.import_waiting ? "База загружена. Перезапустите аддон: она заменит текущую." : "";
     busy = Boolean(status.current);
     await TABS[tab]();
   } catch (e) { showError(`Нет связи с приложением: ${e.message}`); }
@@ -271,6 +272,22 @@ const change = () => loadMessages(false).catch((e) => showError(e.message));
 $("khz").addEventListener("change", change);
 $("kinds").addEventListener("change", change);
 $("more").addEventListener("click", () => loadMessages(true).catch((e) => showError(e.message)));
+let uploading = false;
+$("database-choose").addEventListener("click", () => $("database-file").click());
+$("database-file").addEventListener("change", async () => {
+  const input = $("database-file"), file = input.files[0], state = $("database-state");
+  input.value = ""; // чтобы тот же файл можно было выбрать снова
+  if (!file || !confirm(`Загрузить ${file.name}? После перезапуска аддона эта база заменит текущие песни, историю и станции.`)) return;
+  uploading = true; $("database-choose").disabled = true;
+  state.className = ""; state.textContent = "Загрузка…";
+  try {
+    const r = await fetch("api/database", { method: "POST", headers: { "X-Requested-With": "sdr-scan", "Content-Type": "application/octet-stream" }, body: file });
+    if (!r.ok) throw new Error(await r.text());
+    uploading = false;
+    await refresh();
+  } catch (e) { state.className = "bad"; state.textContent = `База не загружена: ${e.message}`; }
+  $("database-choose").disabled = false;
+});
 $("reload").addEventListener("click", () => post("api/reload"));
 (async function start() {
   await openTab(location.hash.slice(2));

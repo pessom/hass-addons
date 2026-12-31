@@ -8,6 +8,7 @@ from pathlib import Path
 
 from aiohttp import web
 
+from . import transfer
 from .app import App
 from .engine import Engine
 from .receiver import RtlReceiver, SimulatedReceiver, WidebandReceiver
@@ -38,6 +39,7 @@ def parse_args() -> argparse.Namespace:
 
 async def serve(args: argparse.Namespace) -> None:
     args.data.mkdir(parents=True, exist_ok=True)
+    transfer.apply(args.data / "sdr-scan.db")
     store = Store(args.data / "sdr-scan.db")
     kind = WidebandReceiver if args.receiver == "wideband" else RtlReceiver
     receiver = SimulatedReceiver() if args.simulate else kind(args.device, args.gain, args.ppm)

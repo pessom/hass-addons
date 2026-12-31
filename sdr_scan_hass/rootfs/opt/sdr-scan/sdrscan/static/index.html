@@ -73,6 +73,14 @@
 <thead><tr><th>Джоба</th><th>Причина</th><th>Начало</th><th>Конец</th><th>Результат</th></tr></thead>
 <tbody id="runs"></tbody></table></div></section>
 <section id="records-block" hidden><h2>Записи эфира</h2><ul id="records"></ul></section>
+<section><h2>База данных</h2>
+<p>Песни, история и станции. Скачанный файл можно загрузить в другую установку SDR Scan.</p>
+<div class="filters">
+<a href="api/database" download>Скачать базу</a>
+<button id="database-choose" type="button">Загрузить базу…</button>
+<input id="database-file" type="file" accept=".db" aria-label="Файл базы" hidden>
+</div>
+<p id="database-state" role="status"></p></section>
 </div>
 </main>
 <script src="static/app.js"></script>

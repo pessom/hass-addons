@@ -2,20 +2,26 @@
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import hashlib
 import io
+import logging
 import re
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
 
 from aiohttp import web
 
+from . import transfer
 from .app import App
 from .store import SONG_ORDER
 
+log = logging.getLogger(__name__)
 STATIC = Path(__file__).parent / "static"
+MAX_DATABASE = 2 * 1024**3
 KINDS = {"text", "track", "ticker", "name", "traffic", "program"}
 APP: web.AppKey[App] = web.AppKey("app", App)
 PAGE: web.AppKey[str] = web.AppKey("page", str)
@@ -54,7 +60,8 @@ async def index(request: web.Request) -> web.Response:
 
 async def status(request: web.Request) -> web.Response:
     app = request.app[APP]
-    return web.json_response({"config_error": app.config_error, "current": app.current(), "jobs": app.job_list()})
+    return web.json_response({"config_error": app.config_error, "current": app.current(), "jobs": app.job_list(),
+                              "import_waiting": transfer.waiting_path(app.store.path).is_file()})
 
 
 async def stations(request: web.Request) -> web.Response:
@@ -133,6 +140,41 @@ async def record_file(request: web.Request) -> web.FileResponse:
     return web.FileResponse(folder / name, headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
+async def download_database(request: web.Request) -> web.StreamResponse:
+    path = request.app[APP].store.path
+    with tempfile.TemporaryDirectory(prefix="export-", dir=path.parent) as folder:
+        copy = Path(folder) / "copy.db"
+        await asyncio.to_thread(transfer.export, path, copy)
+        response = web.StreamResponse(headers={
+            "Content-Type": "application/octet-stream",
+            "Content-Disposition": time.strftime('attachment; filename="sdr-scan-%Y%m%d-%H%M.db"')})
+        response.content_length = copy.stat().st_size
+        await response.prepare(request)
+        with copy.open("rb") as file:
+            while data := file.read(1 << 18):
+                await response.write(data)
+        await response.write_eof()
+        return response
+
+
+async def upload_database(request: web.Request) -> web.Response:
+    path = request.app[APP].store.path
+    with tempfile.TemporaryDirectory(prefix="import-", dir=path.parent) as folder:
+        uploaded, size = Path(folder) / "uploaded.db", 0
+        with uploaded.open("wb") as file:
+            async for data in request.content.iter_chunked(1 << 18):
+                size += len(data)
+                if size > MAX_DATABASE:
+                    raise web.HTTPRequestEntityTooLarge(MAX_DATABASE, size, text="файл больше 2 ГБ")
+                file.write(data)
+        try:
+            await asyncio.to_thread(transfer.accept, path, uploaded)
+        except transfer.TransferError as e:
+            raise web.HTTPUnprocessableEntity(text=str(e)) from e
+    log.info("база принята и заменит текущую после перезапуска")
+    return web.json_response({"ok": True})
+
+
 async def start_job(request: web.Request) -> web.Response:
     app = request.app[APP]
     job = app.jobs.get(request.match_info["name"])
@@ -184,6 +226,8 @@ def create_web(app: App, allow: frozenset[str] = frozenset()) -> web.Application
     server.router.add_get("/api/log", journal)
     server.router.add_get("/api/records", records)
     server.router.add_get("/api/records/{name}", record_file)
+    server.router.add_get("/api/database", download_database)
+    server.router.add_post("/api/database", upload_database)
     server.router.add_post("/api/jobs/{name}/start", start_job)
     server.router.add_post("/api/jobs/{name}/stop", stop_job)
     server.router.add_post("/api/reload", reload_jobs)

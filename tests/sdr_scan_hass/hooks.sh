@@ -22,13 +22,25 @@ write_data() {
     api "${1}" -X POST http://127.0.0.1:8099/api/reload > /dev/null || return 1
     api "${1}" -X POST http://127.0.0.1:8099/api/jobs/fm_survey/start > /dev/null || return 1
     for _ in $(seq 20); do
-        survey_failed "${1}" && return 0
+        survey_failed "${1}" && upload_own_database "${1}" && return 0
         sleep 1
     done
     return 1
 }
 
+# The database downloaded from the page is uploaded again: the next start uses it
+upload_own_database() {
+    # The previous version may not have this yet
+    docker exec "${1}" test -f /opt/sdr-scan/sdrscan/transfer.py || return 0
+    api "${1}" -o /tmp/moved.db http://127.0.0.1:8099/api/database \
+        && api "${1}" --data-binary @/tmp/moved.db http://127.0.0.1:8099/api/database > /dev/null \
+        && docker exec "${1}" touch /data/sdr-scan/expect-previous
+}
+
 verify_data() {
+    if docker exec "${1}" test -f /data/sdr-scan/expect-previous; then
+        docker exec "${1}" test -f /data/sdr-scan/previous.db || return 1
+    fi
     survey_failed "${1}" \
         && api "${1}" http://127.0.0.1:8099/api/status \
         | jq -e '.config_error == null and any(.jobs[]; .name == "upgrade_test")' > /dev/null

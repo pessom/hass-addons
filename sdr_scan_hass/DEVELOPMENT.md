@@ -31,6 +31,7 @@ chosen away from the stations, because the dongle has a false signal there.
 | `sdrscan/receiver.py`, `usb.py` | Child processes, simulated receiver, USB reset |
 | `sdrscan/groups.py`, `rds.py`, `ticker.py`, `songs.py` | RDS groups → confirmed names, texts, scrolling names and songs |
 | `sdrscan/store.py` | SQLite: stations, messages, songs, plays, gains, names, runs |
+| `sdrscan/transfer.py` | Download, check and replacement of the database |
 | `sdrscan/web.py`, `static/` | API and page, without external libraries |
 
 The Python package is in `rootfs/opt/sdr-scan`. `sdr-core` has no dependencies, so the

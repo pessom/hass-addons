@@ -8,6 +8,7 @@ from contextlib import suppress
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
+from sdrscan import transfer
 from sdrscan.app import App
 from sdrscan.config import parse_jobs
 from sdrscan.engine import Engine
@@ -343,6 +344,58 @@ def test_songs_are_imported_from_the_history_once(tmp_path):
         store = Store(tmp_path / "db")
         assert [(s["text"], s["plays"], s["first"], s["last"]) for s in store.songs()] == [("B - C", 2, 3, 5000)]
         store.close()
+
+
+def test_database_moves_to_another_installation(tmp_path):
+    header = {"X-Requested-With": "sdr-scan"}
+    folders = [tmp_path / "old", tmp_path / "new"]
+    for folder, song in zip(folders, ("A - B", "C - D")):
+        folder.mkdir()
+        store = Store(folder / "sdr-scan.db")
+        store.add_play(88_500, Event("track", song))
+        store.close()
+
+    def titles(path):
+        store = Store(path)
+        try:
+            return [s["text"] for s in store.songs()]
+        finally:
+            store.close()
+
+    async def main():
+        old, new = (Store(folder / "sdr-scan.db") for folder in folders)
+        def client(store):
+            return TestClient(TestServer(create_web(App(Engine(SimulatedReceiver(0.01), store), store, tmp_path / "none"))))
+        async with client(old) as a, client(new) as b:
+            old.add_play(88_500, Event("track", "E - F"))  # ещё в журнале WAL
+            answer = await a.get("/api/database")
+            assert "attachment" in answer.headers["Content-Disposition"]
+            data = await answer.read()
+            foreign = tmp_path / "foreign.db"
+            other = sqlite3.connect(foreign)
+            other.executescript("CREATE TABLE runs (x); CREATE TABLE stations (x); CREATE TABLE messages (x)")
+            other.close()
+            trigger = tmp_path / "trigger.db"
+            trigger.write_bytes(data)
+            other = sqlite3.connect(trigger)
+            other.executescript("CREATE TRIGGER t AFTER INSERT ON plays BEGIN DELETE FROM songs; END")
+            other.close()
+            for bad in (b"", b"text", data[:5000], foreign.read_bytes(), trigger.read_bytes()):
+                assert (await b.post("/api/database", data=bad, headers=header)).status == 422
+            assert not (await (await b.get("/api/status")).json())["import_waiting"]
+            assert (await b.post("/api/database", data=data)).status == 403
+            assert (await b.post("/api/database", data=data, headers=header)).status == 200
+            assert (await (await b.get("/api/status")).json())["import_waiting"]
+            assert [s["text"] for s in new.songs()] == ["C - D"]  # до перезапуска всё по-прежнему
+        old.close()
+        new.close()
+    asyncio.run(main())
+
+    path = folders[1] / "sdr-scan.db"
+    assert sorted(f.name for f in folders[1].iterdir()) == ["import.db", "sdr-scan.db"]
+    assert transfer.apply(path) and not transfer.apply(path)
+    assert sorted(titles(path)) == ["A - B", "E - F"]
+    assert titles(transfer.previous_path(path)) == ["C - D"]
 
 
 def test_current_activity_and_log(tmp_path):

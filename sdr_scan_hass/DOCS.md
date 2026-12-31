@@ -46,7 +46,7 @@ The add-on does not create entities in Home Assistant.
 | «Песни» (songs) | Songs, the number of plays and their time, CSV download |
 | «Станции» (stations) | All stations found, their level, quality and last text |
 | «История» (history) | All received names, texts and songs with filters |
-| «Журнал» (log) | The last 500 log lines, the last runs of jobs, recorded files |
+| «Журнал» (log) | The last 500 log lines, the last runs of jobs, recorded files, download and upload of the database |
 
 ## Configuration
 
@@ -241,6 +241,22 @@ The history and the songs are in a SQLite database in the add-on data, `jobs.yam
 the recordings of the `record` step are in the add-on config folder. They survive
 restarts and updates and are included in backups; the add-on is stopped while a backup
 is made. Delete recordings you do not need: they make backups large.
+
+### Moving to another installation
+
+Home Assistant treats the same add-on from another repository URL or branch as a
+different one with its own data. To move:
+
+1. Update both add-ons to the same version.
+2. In the old one open «Журнал» → «База данных» and press «Скачать базу».
+3. Copy `jobs.yaml` and note the options, then stop the old add-on: the dongle can
+   serve only one.
+4. Start the new add-on, put `jobs.yaml` into its config folder, set the options.
+5. Press «Загрузить базу…» there, choose the file and restart the add-on.
+
+The uploaded database **replaces** the current one. The replaced database is kept as
+`previous.db` in the add-on data until the next upload. Files of the `record` step are
+not moved.
 
 The page is available only through Home Assistant (ingress), the add-on opens no ports.
 

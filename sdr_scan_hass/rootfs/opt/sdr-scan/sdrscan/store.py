@@ -43,6 +43,7 @@ CREATE INDEX IF NOT EXISTS messages_ts ON messages (ts);
 
 class Store:
     def __init__(self, path: Path | str) -> None:
+        self.path = Path(path)
         self.db = sqlite3.connect(path, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")

@@ -1,5 +1,9 @@
 <!-- https://developers.home-assistant.io/docs/add-ons/presentation#keeping-a-changelog -->
 
+## 0.3.0-ha7
+
+- The database can be downloaded and uploaded on the «Журнал» tab: the songs, the history and the stations can be moved to another installation, e.g. when the repository URL has changed
+
 ## 0.3.0-ha6
 
 - Documentation: quick start, examples of jobs, troubleshooting, limitations; a separate description for developers

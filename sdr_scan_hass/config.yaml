@@ -1,5 +1,5 @@
 ---
-version: 0.3.0-ha6
+version: 0.3.0-ha7
 slug: sdr_scan_hass
 name: SDR Scan
 description: >-
@@ -14,6 +14,7 @@ usb: true
 startup: services
 backup: cold
 ingress: true
+ingress_stream: true
 panel_icon: mdi:radio-tower
 panel_title: SDR Scan
 map:

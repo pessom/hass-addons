@@ -1,6 +1,6 @@
 ARG BUILD_FROM
 
-FROM clickhouse:24.8 AS clickhouse-donor
+FROM clickhouse:26.11 AS clickhouse-donor
 
 FROM $BUILD_FROM
 

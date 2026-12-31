@@ -1,0 +1,37 @@
+---
+name: Dependabot
+
+# yamllint disable-line rule:truthy
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  auto-merge:
+    name: Auto-merge minor updates of GitHub Actions
+    # The author of the pull request, not of the last event: nobody else can use it
+    if: >-
+      github.event.pull_request.user.login == 'dependabot[bot]'
+      && github.repository == 'pessom/hass-addons'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Read what is updated
+        id: update
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98  # v3.1.0
+
+      # GitHub merges it when the required check (CI passed) succeeds. Major
+      # versions and other ecosystems wait for a maintainer.
+      - name: Enable auto-merge
+        if: >-
+          steps.update.outputs.package-ecosystem == 'github_actions'
+          && contains(fromJSON('["version-update:semver-patch", "version-update:semver-minor"]'),
+                      steps.update.outputs.update-type)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: gh pr merge --auto --squash "${PR_URL}"

@@ -1,5 +1,16 @@
 # Home Assistant Addons by pessom
 
+[![Add-ons](https://github.com/pessom/hass-addons/actions/workflows/addons.yaml/badge.svg?branch=main)](https://github.com/pessom/hass-addons/actions/workflows/addons.yaml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE.md)
+
+| Add-on | What it does | Architectures |
+|---|---|---|
+| [ClickHouse](#clickhouse) | Column-oriented database for sensor history | amd64 |
+| [Liquidsoap](#liquidsoap) | Your own internet radio station | aarch64, amd64 |
+| [Postfix](#postfix) | SMTP server and relay | aarch64, amd64 |
+| [RabbitMQ](#rabbitmq) | Message broker | amd64 |
+| [RTL-SDR TCP Server](#rtl-sdr-tcp-server) | An RTL-SDR dongle over the network | amd64 |
+
 ## Installation
 
 Add this repository to Home Assistant:
@@ -168,6 +179,10 @@ Jobs are kept in `jobs.yaml` in the add-on config folder. The dongle can be used
 
 ---
 
+## Contributing
+
+Report problems in [Issues](https://github.com/pessom/hass-addons/issues) and ask questions in [Discussions](https://github.com/pessom/hass-addons/discussions). [CONTRIBUTING.md](CONTRIBUTING.md) describes how to change and test an add-on, [SECURITY.md](SECURITY.md) how to report a vulnerability.
+
 ## License
 
-MIT License
+[MIT](LICENSE.md). The bundled applications have their own licenses.

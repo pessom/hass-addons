@@ -1,0 +1,26 @@
+---
+version: 2
+updates:
+  # Minor and patch updates are merged by .github/workflows/dependabot.yaml
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # Time for a compromised release to be noticed
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        update-types:
+          - minor
+          - patch
+
+  # Image used while building the ClickHouse add-on. Merged by hand: the version
+  # of the add-on must be bumped too. Base images in build.yaml and application
+  # versions in ARG are not supported by Dependabot.
+  - package-ecosystem: docker
+    directory: /clickhouse_hass
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7

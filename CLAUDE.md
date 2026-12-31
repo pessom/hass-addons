@@ -87,7 +87,7 @@ For user-editable config files (e.g. postfix aliases):
 
 ## Building / testing
 
-CI (`.github/workflows/addons.yaml`) runs for every add-on: the HA add-on linter, ShellCheck, s6 file checks and `tests/addon_upgrade.sh`, which builds the previous version from `main`, writes test data, upgrades to the current version on the same `/data` and verifies the data (add-on specific steps in `tests/<addon>/hooks.sh`). Run it locally with `tests/addon_upgrade.sh <addon>` (requires Docker).
+CI (`.github/workflows/addons.yaml`; its `CI passed` job is the check required to merge into `main`, so every new job must be in its `needs`) runs for every add-on: the HA add-on linter, ShellCheck, s6 file checks and `tests/addon_upgrade.sh`, which builds the previous version from `main`, writes test data, upgrades to the current version on the same `/data` and verifies the data (add-on specific steps in `tests/<addon>/hooks.sh`). Run it locally with `tests/addon_upgrade.sh <addon>` (requires Docker).
 
 There is no local build toolchain. Add-ons are built by Home Assistant CI when pushed to GitHub. To test locally:
 

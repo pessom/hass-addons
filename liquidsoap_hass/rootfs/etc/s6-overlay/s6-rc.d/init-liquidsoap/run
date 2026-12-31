@@ -100,6 +100,14 @@ minutes() {
     echo $((10#${hours} * 60 + 10#${mins}))
 }
 
+# optional <key>: the option value, or nothing when it is not set
+# (bashio::config returns "null" for an unset option with an empty default)
+optional() {
+    if bashio::config.has_value "${1}"; then
+        bashio::config "${1}"
+    fi
+}
+
 # day_number <mon..sun>: ISO weekday (Monday 1 ... Sunday 7)
 day_number() {
     case "${1}" in
@@ -119,6 +127,7 @@ days_json() {
     for part in "${parts[@]}"; do
         first=$(day_number "${part%-*}")
         last=$(day_number "${part#*-}")
+        [[ -n "${first}" && -n "${last}" ]] || continue
         day="${first}"
         while true; do
             days+=("$((day % 7))")
@@ -155,7 +164,7 @@ for index in $(bashio::config 'schedule|keys[]'); do
             '{name: $name, folder: $folder, mode: $mode}')")
         PLAYLIST_NAMES+=("${name}")
     fi
-    slot_days=$(days_json "$(bashio::config "schedule[${index}].days" '')")
+    slot_days=$(days_json "$(optional "schedule[${index}].days")")
     SLOTS+=("$(jq -cn --arg playlist "${name}" --argjson days "${slot_days}" \
         --argjson start "${start}" --argjson stop "${stop}" \
         '{playlist: $playlist, days: $days, start: $start, stop: $stop}')")
@@ -167,8 +176,8 @@ JINGLES_FOLDER=$(media_folder "$(bashio::config 'jingles.folder')")
 jq -n \
     --argjson log_level "${LIQUIDSOAP_LOG_LEVEL}" \
     --arg name "$(bashio::config 'station_name')" \
-    --arg description "$(bashio::config 'station_description' '')" \
-    --arg genre "$(bashio::config 'station_genre' '')" \
+    --arg description "$(optional station_description)" \
+    --arg genre "$(optional station_genre)" \
     --argjson icecast_port "${ICECAST_PORT}" \
     --arg source_password "${SOURCE_PASSWORD}" \
     --argjson playlists "$(printf '%s\n' "${PLAYLISTS[@]}" | jq -cs .)" \

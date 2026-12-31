@@ -35,6 +35,9 @@ tests/addon_upgrade.sh <addon>
 
 # Smoke tests of Postfix
 tests/postfix_hass/run.sh
+
+# Unit tests of SDR Scan
+tests/sdr_scan_hass/run.sh
 ```
 
 Steps specific to an add-on are in `tests/<addon>/hooks.sh`. CI also runs the Home

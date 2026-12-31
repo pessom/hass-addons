@@ -15,6 +15,7 @@ A Home Assistant add-on repository. Each subdirectory is a standalone add-on tha
 | `postfix_hass` | Postfix SMTP server with TLS and SASL support | aarch64, amd64 |
 | `rabbitmq_hass` | RabbitMQ messaging broker | amd64 only |
 | `rtlsdr_hass` | RTL-SDR dongle exposed via rtl_tcp | amd64 only |
+| `sdr_scan_hass` | Scheduled FM scanning and RDS reception on an RTL-SDR dongle | aarch64, amd64 |
 
 ## Versioning
 
@@ -97,15 +98,17 @@ docker build \
   ./<addon>
 ```
 
+`sdr_scan_hass` is an own Python application (`rootfs/opt/sdr-scan`) with a wideband demodulator and an RDS decoder in Rust (`sdr-core`); its tests run inside the built image: `tests/sdr_scan_hass/run.sh`.
+
 ## Key conventions
 
 - **`startup: services`** — required for all addons; do not set `boot: auto` (it is the default and the HA add-on linter rejects it)
-- **`backup: cold`** — required for add-ons that keep a database in `/data` (clickhouse, rabbitmq), so backups are consistent
-- **Base images** are Alpine (`<arch>-base`), except `liquidsoap_hass`: Liquidsoap is not packaged for Alpine, so it uses `<arch>-base-debian:trixie` with the official Liquidsoap `.deb` and Icecast from `trixie-backports`
+- **`backup: cold`** — required for add-ons that keep a database in `/data` (clickhouse, rabbitmq, sdr_scan), so backups are consistent
+- **Base images** are Alpine (`<arch>-base`), except `sdr_scan_hass` (`<arch>-base-debian:trixie`, for its Rust toolchain and Python packages) and `liquidsoap_hass`: Liquidsoap is not packaged for Alpine, so it uses `<arch>-base-debian:trixie` with the official Liquidsoap `.deb` and Icecast from `trixie-backports`
 - **Ownership of persistent files** must be set by user name (`chown postfix:postfix`), never by numeric id — Alpine assigns system uids dynamically
 - **Add-on files**: every add-on has `DOCS.md` and `translations/en.yaml` (keys must match the `schema`)
 - **Health checks** use the Docker `HEALTHCHECK` directive in the `Dockerfile`; the `watchdog` option in `config.yaml` is obsolete and rejected by the linter
-- **`usb: true`** — required for addons accessing USB devices (rtlsdr_hass)
+- **`usb: true`** — required for addons accessing USB devices (rtlsdr_hass, sdr_scan_hass)
 - **Port descriptions** use title case: `"HTTP port"`, `"TCP (native) port"`, not `"http port"`
 - **ClickHouse config** is regenerated from scratch on every start into `config.d/hass.xml` — never use `xmlstarlet -s` (causes duplicates on restart)
 - **Postfix config** is generated from `main.cf.tmpl` and `master.cf.tmpl` on every start

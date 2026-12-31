@@ -29,6 +29,7 @@ jobs:
           - postfix_hass
           - rabbitmq_hass
           - rtlsdr_hass
+          - sdr_scan_hass
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -110,6 +111,10 @@ jobs:
     name: postfix_hass
     uses: ./.github/workflows/postfix_hass.yaml
 
+  sdr-scan:
+    name: sdr_scan_hass
+    uses: ./.github/workflows/sdr_scan_hass.yaml
+
   # The only check required to merge into main: add new jobs to `needs`
   passed:
     name: CI passed
@@ -118,6 +123,7 @@ jobs:
       - lint
       - upgrade
       - postfix
+      - sdr-scan
     runs-on: ubuntu-latest
     steps:
       - name: Check the results of all jobs

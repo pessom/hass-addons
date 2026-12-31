@@ -13,6 +13,7 @@ body:
         - Postfix
         - RabbitMQ
         - RTL-SDR TCP Server
+        - SDR Scan
         - Other / not sure
     validations:
       required: true

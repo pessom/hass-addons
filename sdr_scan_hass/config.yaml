@@ -1,0 +1,35 @@
+---
+version: 0.3.0-ha7
+slug: sdr_scan_hass
+name: SDR Scan
+description: >-
+  Job scheduler for an RTL-SDR dongle: scans the FM band and stores the RDS
+  data of the stations (name, radio text, artist and title).
+url: https://github.com/pessom/hass-addons/tree/main/sdr_scan_hass
+arch:
+  - aarch64
+  - amd64
+init: false
+usb: true
+startup: services
+backup: cold
+ingress: true
+ingress_stream: true
+panel_icon: mdi:radio-tower
+panel_title: SDR Scan
+map:
+  - addon_config:rw
+options:
+  log_level: info
+  receiver: wideband
+  device: "0"
+  gain: auto
+  ppm: 0
+  history_days: 180
+schema:
+  log_level: list(debug|info|warning|error)
+  receiver: list(wideband|classic)
+  device: str
+  gain: match(^(auto|best|[0-9]{1,2}([.][0-9])?)$)
+  ppm: int(-200,200)
+  history_days: int(1,3650)

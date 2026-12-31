@@ -1,5 +1,10 @@
 <!-- https://developers.home-assistant.io/docs/add-ons/presentation#keeping-a-changelog -->
 
+## 0.3.0-ha4
+
+- List of songs with the number of plays, search and CSV download; songs are kept without a time limit, those received earlier are taken from the history
+- The page is divided into tabs: now and jobs, songs, stations, history, log
+
 ## 0.3.0-ha3
 
 - When the dongle accepts commands but sends no data, it is reset over USB

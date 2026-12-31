@@ -24,6 +24,7 @@ log = logging.getLogger(__name__)
 REPEAT_SECONDS = 600.0  # тот же текст позже этого срока считается новым появлением
 RETRY_MAX_SECONDS = 300.0
 QUALITY_SAVE_SECONDS = 10.0
+PLAY_SAVE_SECONDS = 30.0  # как часто отмечать, что песня ещё звучит
 GAIN_MAX_AGE = 7 * 86400.0  # через неделю усиление подбирается заново
 SCAN_GAIN = "30"  # для сканирования при gain: best; на автоусилении приёмник перегружается
 GAIN_MIN_BLOCKS = 10  # меньше бывает и от шума
@@ -104,10 +105,16 @@ class Recorder:
     def __init__(self, store: Store, run: Run) -> None:
         self.store, self.run = store, run
         self.seen: dict[tuple[int, str, str], float] = {}
+        self.playing: dict[int, tuple[str, float]] = {}  # станция: песня и когда она отмечена
 
     def record(self, khz: int, event: Event) -> None:
         mode = self.run.job.save
         now, key = time.monotonic(), (khz, event.kind, event.text)
+        if event.kind == "track" and event.confirmed and mode != "none":
+            song, noted = self.playing.get(khz, ("", 0.0))
+            if song != event.text or now - noted >= PLAY_SAVE_SECONDS:
+                self.playing[khz] = event.text, now
+                self.store.add_play(khz, event)
         last = self.seen.get(key)
         self.seen[key] = now
         if len(self.seen) > 5000:

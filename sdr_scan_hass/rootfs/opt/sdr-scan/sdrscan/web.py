@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import csv
 import hashlib
+import io
 import re
+import time
 from pathlib import Path
+from typing import Any
 
 from aiohttp import web
 
 from .app import App
+from .store import SONG_ORDER
 
 STATIC = Path(__file__).parent / "static"
 KINDS = {"text", "track", "ticker", "name", "traffic", "program"}
@@ -66,6 +71,40 @@ async def messages(request: web.Request) -> web.Response:
         before=_integer(request, "before", None, 0, 2**62),
         limit=_integer(request, "limit", 100, 1, 500) or 100,
     ))
+
+
+def _songs(request: web.Request, limit: int) -> list[dict[str, Any]]:
+    order = request.query.get("order", "recent")
+    if order not in SONG_ORDER:
+        raise web.HTTPBadRequest(text=f"order: допустимо {', '.join(SONG_ORDER)}")
+    return request.app[APP].store.songs(
+        request.query.get("q", "")[:100], _integer(request, "khz", None, 0, 10**6), order, limit)
+
+
+async def songs(request: web.Request) -> web.Response:
+    limit = _integer(request, "limit", 100, 1, 10_000) or 100
+    found = _songs(request, limit + 1)
+    return web.json_response({
+        "songs": found[:limit], "more": len(found) > limit, "stations": request.app[APP].store.song_stations()})
+
+
+def _csv_text(value: str | None) -> str:
+    """Тексты приходят из эфира: таблица не должна принять их за формулу."""
+    text = value or ""
+    return f"'{text}" if text.lstrip()[:1] in ("=", "+", "-", "@") else text
+
+
+async def songs_csv(request: web.Request) -> web.Response:
+    output = io.StringIO()
+    table = csv.writer(output, delimiter=";")  # такой разделитель ждёт Excel с русскими настройками
+    table.writerow(["Исполнитель", "Название", "Станции, МГц", "Проигрываний", "Впервые", "Последний раз"])
+    for s in _songs(request, -1):
+        first, last = (time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(s[k])) for k in ("first", "last"))
+        table.writerow([_csv_text(s["artist"]), _csv_text(s["title"] if s["artist"] else s["text"]),
+                        ", ".join(f"{khz / 1000:g}" for khz in s["khz"]), s["plays"], first, last])
+    name = time.strftime("songs-%Y%m%d.csv")
+    return web.Response(body=output.getvalue().encode("utf-8-sig"), content_type="text/csv", charset="utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 async def runs(request: web.Request) -> web.Response:
@@ -133,6 +172,8 @@ def create_web(app: App, allow: frozenset[str] = frozenset()) -> web.Application
     server.router.add_get("/api/status", status)
     server.router.add_get("/api/stations", stations)
     server.router.add_get("/api/messages", messages)
+    server.router.add_get("/api/songs", songs)
+    server.router.add_get("/api/songs.csv", songs_csv)
     server.router.add_get("/api/runs", runs)
     server.router.add_get("/api/log", journal)
     server.router.add_get("/api/records", records)

@@ -11,6 +11,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from sdrscan.app import App
 from sdrscan.config import parse_jobs
 from sdrscan.engine import Engine
+from sdrscan.rds import Event
 from sdrscan.receiver import ReceiverError, ReceiverStalled, SimulatedReceiver
 from sdrscan.store import Store
 from sdrscan.web import create_web
@@ -103,6 +104,8 @@ def test_survey_finds_stations_and_songs():
         assert store.stations()[0]["name"] == "ROCK FM"
         tracks = store.messages(kinds=["track"])
         assert {t["khz"] for t in tracks} == {91_200, 101_200} and tracks[0]["artist"]
+        assert {s["text"] for s in store.songs()} == {t["text"] for t in tracks}
+        assert all(s["plays"] == 1 for s in store.songs())
         texts = [(m["khz"], m["text"]) for m in store.messages(kinds=["text"])]
         assert len(texts) == len(set(texts))  # save: change не пишет повторы
     scenario(body)
@@ -291,7 +294,7 @@ def test_save_none_writes_nothing():
     async def body(engine, store, radio, jobs):
         engine.submit(jobs["nosave"], "manual")
         await until(lambda: statuses(store)["nosave"] == "done")
-        assert radio.visited and not store.stations() and not store.messages()
+        assert radio.visited and not store.stations() and not store.messages() and not store.songs()
     scenario(body)
 
 
@@ -326,6 +329,19 @@ def test_old_database_is_upgraded(tmp_path):
         station, message = store.stations()[0], store.messages()[0]
         assert (station["name"], station["partial_name"], station["last_text"]) == (None, "A", None)
         assert message["confirmed"] == 0
+        store.close()
+
+
+def test_songs_are_imported_from_the_history_once(tmp_path):
+    store = Store(tmp_path / "db")
+    store.db.executemany(
+        "INSERT INTO messages (ts, khz, kind, text, artist, title, confirmed) VALUES (?, 88500, ?, 'B - C', 'B', 'C', ?)",
+        [(3, "track", 1), (300, "track", 1), (5000, "track", 1), (9000, "track", 0), (9000, "text", 1)])
+    store.db.executescript("DROP TABLE songs; DROP TABLE plays")  # как в базе 0.3.0-ha3
+    store.close()
+    for _ in range(2):
+        store = Store(tmp_path / "db")
+        assert [(s["text"], s["plays"], s["first"], s["last"]) for s in store.songs()] == [("B - C", 2, 3, 5000)]
         store.close()
 
 
@@ -376,6 +392,16 @@ def test_web(tmp_path):
             assert (await c.post("/api/jobs/none/start", headers=header)).status == 404
             assert (await (await c.get("/api/status")).json())["jobs"][0]["state"] == "queued"
             assert (await c.post("/api/jobs/survey/stop", headers=header)).status == 200
+            store.add_play(101_200, Event("track", "=1+1; - Утро", "=1+1;", "Утро"))
+            store.add_play(91_200, Event("track", "A - B"))
+            answer = await (await c.get("/api/songs?limit=1&order=artist")).json()
+            assert [s["text"] for s in answer["songs"]] == ["=1+1; - Утро"] and answer["more"]
+            assert [s["khz"] for s in answer["stations"]] == [91_200, 101_200]
+            table = await c.get("/api/songs.csv?q=утро")
+            assert "attachment" in table.headers["Content-Disposition"]
+            head, row = (await table.read()).decode("utf-8-sig").splitlines()
+            assert head.startswith("Исполнитель;Название") and row.startswith("\"'=1+1;\";Утро;101.2;1;20")
+            assert (await c.get("/api/songs?order=x")).status == 400 == (await c.get("/api/songs.csv?khz=x")).status
             for query in ("limit=0", "limit=x", "khz=-1", "kinds=bad", "before=" + "9" * 30):
                 assert (await c.get(f"/api/messages?{query}")).status == 400, query
             path.write_text("jobs: [")

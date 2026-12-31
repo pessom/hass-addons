@@ -8,8 +8,14 @@ from pathlib import Path
 from typing import Any
 
 from .rds import Event
+from .songs import song_key
 
 KNOWN_DAYS, RECHECK_DAYS, SILENT_LIMIT = 30, 7, 3
+PLAY_GAP = 600.0  # та же песня после такого перерыва - новое проигрывание
+SONG_ORDER = {
+    "recent": "last DESC", "plays": "plays DESC, last DESC", "artist": "fold(COALESCE(g.artist, g.text)), fold(g.title)",
+    "title": "fold(COALESCE(g.title, g.text))", "first": "first DESC",
+}
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -24,6 +30,12 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE TABLE IF NOT EXISTS names (
     khz INTEGER NOT NULL, name BLOB NOT NULL, shown INTEGER NOT NULL, PRIMARY KEY (khz, name)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS gains (stations TEXT PRIMARY KEY, gain TEXT NOT NULL, ts REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS songs (
+    id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, text TEXT NOT NULL, artist TEXT, title TEXT);
+CREATE TABLE IF NOT EXISTS plays (
+    id INTEGER PRIMARY KEY, song_id INTEGER NOT NULL, khz INTEGER NOT NULL, started REAL NOT NULL, heard REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS plays_song ON plays (song_id);
+CREATE INDEX IF NOT EXISTS plays_heard ON plays (heard);
 CREATE INDEX IF NOT EXISTS messages_khz ON messages (khz, id);
 CREATE INDEX IF NOT EXISTS messages_ts ON messages (ts);
 """
@@ -34,8 +46,12 @@ class Store:
         self.db = sqlite3.connect(path, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.create_function("fold", 1, lambda text: (text or "").casefold(), deterministic=True)
+        had_songs = self._all("SELECT 1 FROM sqlite_master WHERE name='plays'")
         self.db.executescript(_SCHEMA)
         self._upgrade()
+        if not had_songs:
+            self._import_songs()
         # Запуски, оборванные остановкой приложения.
         self.db.execute(
             "UPDATE runs SET status='interrupted', finished=? WHERE status IN ('queued','running')",
@@ -60,6 +76,13 @@ class Store:
         if add("stations", "partial_name", "TEXT"):
             # Раньше названия принимались с первого раза, поэтому ждут подтверждения.
             self.db.execute("UPDATE stations SET partial_name=name, name=NULL")
+
+    def _import_songs(self) -> None:
+        """Переносит песни из истории прежних версий."""
+        with self.db:
+            self.db.execute("BEGIN")
+            for r in self._all("SELECT * FROM messages WHERE kind='track' AND confirmed=1 ORDER BY ts"):
+                self.add_play(r["khz"], Event("track", r["text"], r["artist"], r["title"]), r["ts"])
 
     def close(self) -> None:
         self.db.close()
@@ -162,6 +185,65 @@ class Store:
             (time.time(), run_id, khz, event.kind, event.text, event.artist, event.title, event.raw, event.confirmed),
         )
 
+    def add_play(self, khz: int, event: Event, now: float | None = None) -> None:
+        """Отмечает, что песня звучит. Одно проигрывание может отмечаться много раз."""
+        now = time.time() if now is None else now
+        # Одну программу станция может передавать на нескольких частотах
+        recent = self._all(
+            "SELECT p.id, p.song_id, g.key, g.text, g.artist, g.title FROM plays p JOIN songs g ON g.id=p.song_id "
+            "WHERE p.heard>? AND (p.khz=? OR p.khz IN (SELECT khz FROM stations WHERE pi="
+            "(SELECT pi FROM stations WHERE khz=?))) ORDER BY p.heard DESC", (now - PLAY_GAP, khz, khz))
+        key = song_key(event.text)
+        play = next((p for p in recent if p["key"] == key), None)
+        if play is None and event.title:
+            # Исполнитель иногда приходит позже названия
+            same = [p for p in recent if p["title"] and song_key(p["title"]) == song_key(event.title)]
+            if event.artist is None:
+                play = next(iter(same), None)
+            elif play := next((p for p in same if p["artist"] is None), None):
+                song = self._add_song(key, event)
+                self.db.execute("UPDATE plays SET song_id=? WHERE id=?", (song, play["id"]))
+                self.db.execute(
+                    "DELETE FROM songs WHERE id=? AND id NOT IN (SELECT song_id FROM plays)", (play["song_id"],))
+        if play:
+            self.db.execute("UPDATE plays SET heard=? WHERE id=?", (now, play["id"]))
+            if play["key"] == key and event.artist and not play["artist"]:
+                self._add_song(key, event)
+            return
+        self.db.execute("INSERT INTO plays (song_id, khz, started, heard) VALUES (?,?,?,?)",
+                        (self._add_song(key, event), khz, now, now))
+
+    def _add_song(self, key: str, event: Event) -> int:
+        """Добавляет песню или уточняет исполнителя у известной."""
+        self.db.execute(
+            "INSERT INTO songs (key, text, artist, title) VALUES (?,?,?,?) ON CONFLICT(key) DO UPDATE SET "
+            "text=excluded.text, artist=excluded.artist, title=excluded.title "
+            "WHERE songs.artist IS NULL AND excluded.artist IS NOT NULL",
+            (key, event.text, event.artist, event.title))
+        return int(self._all("SELECT id FROM songs WHERE key=?", (key,))[0]["id"])
+
+    def songs(
+        self, search: str = "", khz: int | None = None, order: str = "recent", limit: int = -1
+    ) -> list[dict[str, Any]]:
+        where, args = ["1=1"], []
+        for word in search.casefold().split():
+            where.append("instr(fold(g.text), ?)")
+            args.append(word)
+        if khz is not None:
+            where.append("p.khz=?")
+            args.append(khz)
+        rows = self._all(
+            "SELECT g.id, g.text, g.artist, g.title, COUNT(*) AS plays, MIN(p.started) AS first, "
+            "MAX(p.started) AS last, GROUP_CONCAT(DISTINCT p.khz) AS khz "
+            f"FROM plays p JOIN songs g ON g.id=p.song_id WHERE {' AND '.join(where)} "
+            f"GROUP BY g.id ORDER BY {SONG_ORDER[order]}, g.id LIMIT ?", [*args, limit])
+        for row in rows:
+            row["khz"] = sorted(map(int, row["khz"].split(",")))
+        return rows
+
+    def song_stations(self) -> list[dict[str, Any]]:
+        return self._all("SELECT DISTINCT p.khz, s.name FROM plays p LEFT JOIN stations s ON s.khz=p.khz ORDER BY p.khz")
+
     def stations(self) -> list[dict[str, Any]]:
         return self._all(
             "SELECT s.*, (SELECT text FROM messages m WHERE m.khz=s.khz AND m.kind IN ('text','track','ticker') "
@@ -191,6 +273,7 @@ class Store:
         return self._all("SELECT * FROM runs ORDER BY id DESC LIMIT ?", (limit,))
 
     def purge(self, days: int) -> None:
+        """Удаляет старую историю. Песни хранятся бессрочно."""
         border = time.time() - days * 86400
         self.db.execute("DELETE FROM messages WHERE ts<?", (border,))
         self.db.execute("DELETE FROM runs WHERE finished<?", (border,))

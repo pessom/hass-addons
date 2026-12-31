@@ -24,7 +24,7 @@ create entities in Home Assistant.
 | `device` | Index or serial number of the dongle, `0` for a single one. |
 | `gain` | `auto`, `best` or tuner gain in dB, e.g. `19.7`. `auto` is often poor in the `wideband` mode, use `best` or try `20`, `30` and `40`. |
 | `ppm` | Frequency correction, usually `0` for RTL-SDR Blog V4. |
-| `history_days` | How many days the history is kept. |
+| `history_days` | How many days the history is kept. Songs are kept without a limit. |
 
 ## Jobs
 
@@ -109,6 +109,19 @@ jobs:
       - scan: {}
       - rds: {dwell: 30s}
 ```
+
+## Songs
+
+The «Песни» tab lists the songs of all jobs (except those with `save: none`): the
+artist, the title, the stations, the number of plays, the first and the last time. A
+song heard again within 10 minutes is the same play, also on another frequency of the
+same station. Songs that could not be confirmed are only in the history. When a
+station does not tell which part of the text is the artist, the whole text is shown
+as the title.
+
+«Скачать CSV» saves the list with the current filter (UTF-8, separated by semicolons).
+Songs are stored in the database of the add-on and included in its backups; they are
+deleted together with the add-on data.
 
 ## Reception quality
 

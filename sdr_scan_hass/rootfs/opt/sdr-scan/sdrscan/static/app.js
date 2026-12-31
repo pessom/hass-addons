@@ -121,41 +121,114 @@ function renderRecords(records) {
     return item;
   }));
 }
+let songLimit = 100;
+let songRequest = 0;
+function songQuery() {
+  const q = new URLSearchParams({ order: $("song-order").value });
+  if ($("song-search").value.trim()) q.set("q", $("song-search").value.trim());
+  if ($("song-khz").value) q.set("khz", $("song-khz").value);
+  return q;
+}
+async function loadSongs() {
+  const q = songQuery(), number = ++songRequest;
+  $("song-csv").href = `api/songs.csv?${q}`;
+  const found = Boolean(q.get("q") || q.get("khz"));
+  q.set("limit", songLimit);
+  const page = await get(`api/songs?${q}`);
+  if (number !== songRequest) return; // пока ждали ответ, фильтр изменился
+  // Без исполнителя неизвестно, что в тексте название, поэтому он показан целиком
+  fill("songs", page.songs.map((s) => [
+    cell(s.artist), cell(s.artist ? s.title || s.text : s.text), cell(s.khz.map(mhz).join(", "), "num"),
+    cell(s.plays, "num"), cell(time(s.last), "num"), cell(time(s.first), "num"),
+  ]), found ? "Ничего не найдено" : "Песен пока нет");
+  $("song-more").hidden = !page.more;
+  fillSelect($("song-khz"), page.stations.map((s) => new Option(`${mhz(s.khz)} ${s.name || ""}`, s.khz)));
+}
+function fillSelect(select, options) {
+  if (document.activeElement === select) return;
+  const chosen = select.value;
+  select.replaceChildren(new Option("все", ""), ...options);
+  select.value = chosen;
+}
+function renderJobs(jobs) {
+  fill("jobs", jobs.map((j) => [
+    cell(j.name), cell(j.enabled ? j.schedule || "вручную" : "выключена", "num"), cell(time(j.next), "num"),
+    cell(j.detail || STATES[j.state]), cell(jobButton(j)),
+  ]), "Джоб нет, добавьте их в jobs.yaml");
+}
+async function loadStations() {
+  const all = await get("api/stations"), stations = all.filter((s) => s.pi || s.silent < 3);
+  $("empty").hidden = stations.length === all.length;
+  $("empty").textContent = `Скрыто частот, где RDS нет: ${all.length - stations.length}`;
+  fill("stations", stations.map((s) => [
+    cell(mhz(s.khz), "num"), cell(s.pi, "num"), unsure(s.name, s.partial_name), cell(s.program), cell(s.level === null ? null : `${s.level} дБ`, "num"), cell(percent(s.quality), "num"),
+    unsure(s.last_text, s.partial_text), cell(time(s.last_seen), "num"),
+  ]), "Станций пока нет, запустите джобу со сканированием");
+  fillSelect($("khz"), stations.map((s) => new Option(`${mhz(s.khz)} ${s.name || s.partial_name || ""}`, s.khz)));
+}
+async function loadLog() {
+  const [runs, log, records] = await Promise.all([get("api/runs?limit=20"), get("api/log"), get("api/records")]);
+  renderRecords(records);
+  fill("runs", runs.map((r) => [
+    cell(r.job), cell(ORIGINS[r.origin] || r.origin), cell(time(r.started), "num"), cell(time(r.finished), "num"),
+    cell(r.error || RESULTS[r.status] || r.status, r.status === "failed" ? "bad" : ""),
+  ]), "Запусков не было");
+  if (tab === "log") renderLog(log); // у скрытого журнала нельзя прокрутить к концу
+}
+// Загружаются данные только открытого раздела
+const TABS = {
+  now: async () => {},
+  songs: loadSongs,
+  stations: loadStations,
+  history: async () => { await loadStations(); if (!extended) await loadMessages(false); },
+  log: loadLog,
+};
+let tab = "now";
 async function refresh() {
   try {
-    const [status, all, runs, log, records] = await Promise.all([get("api/status"), get("api/stations"), get("api/runs?limit=20"), get("api/log"), get("api/records")]);
-    const stations = all.filter((s) => s.pi || s.silent < 3);
-    $("empty").hidden = stations.length === all.length;
-    $("empty").textContent = `Скрыто частот, где RDS нет: ${all.length - stations.length}`;
-    renderRecords(records);
+    const status = await get("api/status");
     showError(status.config_error && `Ошибка в jobs.yaml: ${status.config_error}`);
     renderNow(status);
-    renderLog(log);
+    renderJobs(status.jobs);
     busy = Boolean(status.current);
-    fill("jobs", status.jobs.map((j) => [
-      cell(j.name), cell(j.enabled ? j.schedule || "вручную" : "выключена", "num"), cell(time(j.next), "num"),
-      cell(j.detail || STATES[j.state]), cell(jobButton(j)),
-    ]), "Джоб нет, добавьте их в jobs.yaml");
-    fill("stations", stations.map((s) => [
-      cell(mhz(s.khz), "num"), cell(s.pi, "num"), unsure(s.name, s.partial_name), cell(s.program), cell(s.level === null ? null : `${s.level} дБ`, "num"), cell(percent(s.quality), "num"),
-      unsure(s.last_text, s.partial_text), cell(time(s.last_seen), "num"),
-    ]), "Станций пока нет, запустите джобу со сканированием");
-    fill("runs", runs.map((r) => [
-      cell(r.job), cell(ORIGINS[r.origin] || r.origin), cell(time(r.started), "num"), cell(time(r.finished), "num"),
-      cell(r.error || RESULTS[r.status] || r.status, r.status === "failed" ? "bad" : ""),
-    ]), "Запусков не было");
-    const select = $("khz"), chosen = select.value;
-    const options = stations.map((s) => new Option(`${mhz(s.khz)} ${s.name || s.partial_name || ""}`, s.khz));
-    if (document.activeElement !== select) {
-      select.replaceChildren(new Option("все", ""), ...options);
-      select.value = chosen;
-    }
-    if (!extended) await loadMessages(false);
+    await TABS[tab]();
   } catch (e) { showError(`Нет связи с приложением: ${e.message}`); }
 }
+function openTab(name) {
+  tab = Object.hasOwn(TABS, name) ? name : "now";
+  for (const key of Object.keys(TABS)) {
+    const button = $(`tab-${key}`);
+    button.setAttribute("aria-selected", key === tab);
+    button.tabIndex = key === tab ? 0 : -1;
+    $(`panel-${key}`).hidden = key !== tab;
+  }
+  if (tab === "log") lastLog = 0;
+  return refresh();
+}
+const names = Object.keys(TABS);
+names.forEach((name, index) => {
+  $(`tab-${name}`).addEventListener("click", () => { location.hash = `/${name}`; });
+  $(`tab-${name}`).addEventListener("keydown", (e) => {
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    if (!step) return;
+    const next = names[(index + step + names.length) % names.length];
+    location.hash = `/${next}`;
+    $(`tab-${next}`).focus();
+  });
+});
+window.addEventListener("hashchange", () => openTab(location.hash.slice(2)));
+let typing = 0;
+const changeSongs = () => { songLimit = 100; return loadSongs().catch((e) => showError(e.message)); };
+$("song-search").addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(changeSongs, 250); });
+$("song-khz").addEventListener("change", changeSongs);
+$("song-order").addEventListener("change", changeSongs);
+$("song-more").addEventListener("click", () => { songLimit += 100; loadSongs().catch((e) => showError(e.message)); });
 const change = () => loadMessages(false).catch((e) => showError(e.message));
 $("khz").addEventListener("change", change);
 $("kinds").addEventListener("change", change);
 $("more").addEventListener("click", () => loadMessages(true).catch((e) => showError(e.message)));
 $("reload").addEventListener("click", () => post("api/reload"));
-(async function poll() { if (!document.hidden) await refresh(); setTimeout(poll, busy ? 1500 : 4000); })();
+(async function start() {
+  await openTab(location.hash.slice(2));
+  (function next() { setTimeout(async () => { if (!document.hidden) await refresh(); next(); }, busy ? 1500 : 4000); })();
+})();

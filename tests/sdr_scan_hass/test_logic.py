@@ -9,9 +9,9 @@ from sdrscan.config import ConfigError, load_jobs, parse_duration, parse_jobs
 from sdrscan.cron import Cron
 from sdrscan import rds
 from sdrscan.groups import GroupDecoder
-from sdrscan.rds import Meter, RdsParser, decode_bytes, detect_codec
+from sdrscan.rds import Event, Meter, RdsParser, decode_bytes, detect_codec
 from sdrscan.receiver import raw_groups
-from sdrscan.songs import find_artist, find_song
+from sdrscan.songs import find_artist, find_song, song_key
 from sdrscan.store import Store
 from sdrscan.windows import SPAN_KHZ, choose_center, plan_windows
 from sdrscan.spectrum import find_stations, parse_rtl_power
@@ -352,6 +352,49 @@ def test_song_waits_for_tags():
     events = send(tagged, "MIX FM", text, 3) + tagged.feed({"radiotext_plus": plus})
     events += send(tagged, "MIX FM", text, 20) + tagged.finish()
     assert songs(events) == [("Sombr - Homewrecker", "Sombr")]
+
+
+def track(artist, title):
+    return Event("track", f"{artist} - {title}" if artist else title, artist, title)
+
+
+def test_song_key():
+    assert song_key("Sombr - Homewrecker") == song_key("HOMEWRECKER – sombr!") != song_key("Sombr - Other")
+    assert song_key("Анна - Утро") == song_key("УТРО - анна") and song_key("???") == "???"
+
+
+def test_plays_are_counted():
+    store = Store(":memory:")
+    for khz, pi in ((102_300, "0x1023"), (90_800, "0x1023"), (88_500, "0x2289")):
+        store.update_station(khz, pi, f"S{khz}", None)
+    song, other = track("Sombr", "Homewrecker"), track("Анна", "Утро")
+    for now in (1000, 1500, 2000):  # звучит долго: перерывы меньше 10 минут
+        store.add_play(102_300, song, now)
+    store.add_play(90_800, song, 2100)  # та же программа на другой частоте
+    store.add_play(88_500, song, 2100)
+    store.add_play(102_300, other, 2200)
+    store.add_play(102_300, song, 9000)
+    first, second = store.songs()
+    assert (first["artist"], first["plays"], first["first"], first["last"], first["khz"]) == (
+        "Sombr", 3, 1000, 9000, [88_500, 102_300])
+    assert second["title"] == "Утро"
+    assert [s["title"] for s in store.songs("УТР анн")] == ["Утро"] and store.songs("нет") == []
+    assert [s["plays"] for s in store.songs(khz=88_500)] == [1]
+    assert [s["artist"] for s in store.songs(order="artist")] == ["Sombr", "Анна"]
+    assert len(store.songs(limit=1)) == 1 and [s["khz"] for s in store.song_stations()] == [88_500, 102_300]
+    store.purge(1)
+    assert len(store.songs()) == 2
+
+
+def test_artist_may_come_later():
+    store, title = Store(":memory:"), track(None, "Homewrecker")
+    for now, event in ((0, title), (30, track("Sombr", "Homewrecker")), (60, title), (90, Event("track", "Homewrecker - Sombr"))):
+        store.add_play(102_300, event, 1000 + now)
+    song, = store.songs()
+    assert (song["artist"], song["title"], song["plays"]) == ("Sombr", "Homewrecker", 1)
+    store.add_play(88_500, Event("track", "Утро - Анна"), 1000)
+    store.add_play(88_500, track("Анна", "Утро"), 1030)
+    assert [(s["artist"], s["plays"]) for s in store.songs("утро")] == [("Анна", 1)]
 
 
 def test_known_and_empty_stations(monkeypatch):

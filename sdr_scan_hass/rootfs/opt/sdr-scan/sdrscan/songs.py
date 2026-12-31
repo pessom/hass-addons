@@ -15,6 +15,12 @@ def _plain(text: str) -> str:
     return "".join(c for c in text.casefold() if c.isalnum())
 
 
+def song_key(text: str) -> str:
+    """Ключ песни: не зависит от регистра, знаков и порядка «исполнитель - название»."""
+    parts = sorted(filter(None, map(_plain, re.split(r"\s+[-–]\s+", text))))
+    return "|".join(parts) or text.casefold()
+
+
 def find_song(text: str, station: str | None) -> str | None:
     """Песня из «On air: A - B» или «Название станции | A - B».
 

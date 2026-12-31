@@ -8,8 +8,16 @@
 </head>
 <body>
 <header><h1>SDR Scan</h1><button id="reload" type="button">Перечитать jobs.yaml</button></header>
+<nav role="tablist" aria-label="Разделы">
+<button type="button" role="tab" id="tab-now" aria-controls="panel-now" aria-selected="true">Сейчас</button>
+<button type="button" role="tab" id="tab-songs" aria-controls="panel-songs" aria-selected="false">Песни</button>
+<button type="button" role="tab" id="tab-stations" aria-controls="panel-stations" aria-selected="false">Станции</button>
+<button type="button" role="tab" id="tab-history" aria-controls="panel-history" aria-selected="false">История</button>
+<button type="button" role="tab" id="tab-log" aria-controls="panel-log" aria-selected="false">Журнал</button>
+</nav>
 <p id="error" role="alert" hidden></p>
 <main>
+<div role="tabpanel" id="panel-now" aria-labelledby="tab-now">
 <section><h2>Сейчас</h2>
 <p id="now-title" aria-live="polite">Загрузка…</p>
 <div id="now" hidden>
@@ -21,10 +29,29 @@
 <section><h2>Джобы</h2><div class="scroll"><table>
 <thead><tr><th>Имя</th><th>Расписание</th><th>Следующий запуск</th><th>Состояние</th><th></th></tr></thead>
 <tbody id="jobs"></tbody></table></div></section>
+</div>
+<div role="tabpanel" id="panel-songs" aria-labelledby="tab-songs" hidden>
+<section><h2>Песни</h2>
+<div class="filters">
+<label>Поиск <input id="song-search" type="search" maxlength="100" placeholder="исполнитель или название"></label>
+<label>Станция <select id="song-khz"><option value="">все</option></select></label>
+<label>Порядок <select id="song-order">
+<option value="recent">сначала недавние</option><option value="plays">чаще всего</option><option value="first">сначала новые</option>
+<option value="artist">по исполнителю</option><option value="title">по названию</option></select></label>
+<a id="song-csv" href="api/songs.csv" download>Скачать CSV</a>
+</div>
+<div class="scroll"><table>
+<thead><tr><th>Исполнитель</th><th>Название</th><th>МГц</th><th>Проигрываний</th><th>Последний раз</th><th>Впервые</th></tr></thead>
+<tbody id="songs"></tbody></table></div>
+<button id="song-more" type="button" hidden>Показать ещё</button></section>
+</div>
+<div role="tabpanel" id="panel-stations" aria-labelledby="tab-stations" hidden>
 <section><h2>Станции</h2><div class="scroll"><table>
 <thead><tr><th>МГц</th><th>Код</th><th>Название</th><th>Тип</th><th>Уровень</th><th>Качество RDS</th><th>Последний текст</th><th>Принята</th></tr></thead>
 <tbody id="stations"></tbody></table></div>
 <p id="empty" class="muted" hidden></p></section>
+</div>
+<div role="tabpanel" id="panel-history" aria-labelledby="tab-history" hidden>
 <section><h2>История</h2>
 <div class="filters">
 <label>Станция <select id="khz"><option value="">все</option></select></label>
@@ -37,11 +64,14 @@
 <thead><tr><th>Время</th><th>Станция</th><th>Вид</th><th>Текст</th></tr></thead>
 <tbody id="messages"></tbody></table></div>
 <button id="more" type="button" hidden>Показать ещё</button></section>
+</div>
+<div role="tabpanel" id="panel-log" aria-labelledby="tab-log" hidden>
+<section><h2>Журнал</h2><div id="log" class="mono" tabindex="0" role="log" aria-label="Журнал"></div></section>
 <section><h2>Запуски</h2><div class="scroll"><table>
 <thead><tr><th>Джоба</th><th>Причина</th><th>Начало</th><th>Конец</th><th>Результат</th></tr></thead>
 <tbody id="runs"></tbody></table></div></section>
 <section id="records-block" hidden><h2>Записи эфира</h2><ul id="records"></ul></section>
-<section><h2>Журнал</h2><div id="log" class="mono" tabindex="0" role="log" aria-label="Журнал"></div></section>
+</div>
 </main>
 <script src="static/app.js"></script>
 </body>

@@ -4,6 +4,7 @@
 
 - Fix: schedule entries without `days` were active on Sundays only instead of every day
 - Fix: an empty station description or genre was sent to listeners as "null"
+- Fix: Liquidsoap sometimes stopped at the start with "address in use" when the live input was enabled. With `custom_script` make the same change in your `radio.liq`: see "The page and the live input share the port" in the new default script
 
 ## 2.4.7-ha2
 

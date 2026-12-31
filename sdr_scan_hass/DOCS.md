@@ -1,11 +1,29 @@
 # Home Assistant Add-on: SDR Scan
 
-Runs jobs on an RTL-SDR dongle: finds FM stations and receives their RDS data
-(station name, radio text, artist and title). The results are shown on the
-**SDR Scan** page in the sidebar; the page is in Russian. The add-on does not
-create entities in Home Assistant.
+Listens to FM radio with an RTL-SDR dongle and keeps a history of what was on air:
+station names, radio texts and songs. The data comes from RDS, the digital channel
+of FM stations, so nothing is recorded or sent to the internet.
 
-## Installation
+- Scans the FM band and finds the stations
+- Receives all stations within 2 MHz at the same time
+- Own RDS decoder for weak stations
+- List of songs with the number of plays, search and CSV download
+- Jobs with a schedule and priorities in a YAML file
+
+The results are shown on the **SDR Scan** page in the sidebar; the page is in Russian.
+The add-on does not create entities in Home Assistant.
+
+![Current reception and jobs](https://raw.githubusercontent.com/pessom/hass-addons/main/docs/images/sdr-scan-now.png)
+
+## Requirements
+
+- An RTL-SDR dongle. It is developed with an RTL-SDR Blog V4; its driver also
+  supports the other RTL2832U dongles, but they were not tested.
+- An FM antenna. A place near a window is much better than one inside a cabinet.
+- An amd64 or aarch64 device. It was used on amd64 with a real dongle; aarch64 is
+  only covered by automatic tests.
+
+## Quick start
 
 1. Add the repository `https://github.com/pessom/hass-addons` in
    **Settings → Add-ons → Add-on Store → ⋮ → Repositories**.
@@ -13,7 +31,22 @@ create entities in Home Assistant.
    takes several minutes.
 3. Stop other programs that use the dongle (RTL-SDR TCP Server, rtl_433, ...):
    it can serve only one at a time.
-4. Start the add-on, open **SDR Scan** in the sidebar and start `fm_survey`.
+4. Set `gain` to `best` in the configuration, start the add-on and open **SDR Scan**
+   in the sidebar.
+5. Start the `fm_survey` job. In a few minutes the «Станции» tab shows the stations
+   with their names and reception quality.
+6. Choose the stations with a quality of 80% or more and write a job which listens
+   to them all the time, see the first example below.
+
+## The page
+
+| Tab | Contents |
+|---|---|
+| «Сейчас» (now) | The running job, the reception of the current stations, buttons to start and stop jobs |
+| «Песни» (songs) | Songs, the number of plays and their time, CSV download |
+| «Станции» (stations) | All stations found, their level, quality and last text |
+| «История» (history) | All received names, texts and songs with filters |
+| «Журнал» (log) | The last 500 log lines, the last runs of jobs, recorded files |
 
 ## Configuration
 
@@ -60,7 +93,6 @@ counted from the first start.
   2 MHz are received continuously. If they need several windows, `mode: rotate`
   (default) switches between the windows every `dwell`, and `mode: parallel`
   stops the job with an error.
-
 - `record` saves the demodulated signal (171 kHz, one channel per station) for
   the analysis of the reception: `stations` (a list), `duration` (default `60s`, at most
   `5m`). The WAV files take 20 MB per minute and station, appear on the page and
@@ -94,14 +126,31 @@ the quality in the log:
       - rds: {stations: [88.5, 103.7], gain: 30}
 ```
 
-### Example: watch one station, survey the band every morning
+### Examples
+
+Collect the songs of one station without pauses:
 
 ```yaml
 jobs:
-  - name: always
+  - name: songs
     schedule: "@startup"
+    priority: -1          # other jobs may interrupt it, then it continues
     steps:
-      - watch: {stations: [101.2]}
+      - watch: {stations: [102.3], gain: best}
+```
+
+Two stations far from each other, a minute each:
+
+```yaml
+      - watch: {stations: [88.5, 102.3], mode: rotate, dwell: 60s, gain: best}
+```
+
+A song lasts longer than the pause, so most of them are still found. Stations within
+2 MHz do not need to take turns.
+
+Survey the band every morning:
+
+```yaml
   - name: survey
     schedule: "0 6 * * *"
     priority: 5
@@ -110,7 +159,20 @@ jobs:
       - rds: {dwell: 30s}
 ```
 
+After moving the antenna, measure the gain again and compare the quality in the log:
+
+```yaml
+  - name: place_test
+    steps:
+      - rds: {stations: [88.5, 102.3], dwell: 30s, gain: tune}
+```
+
+A running job keeps its old settings after «Перечитать jobs.yaml»: stop it and start
+it again.
+
 ## Songs
+
+![Songs with the number of plays](https://raw.githubusercontent.com/pessom/hass-addons/main/docs/images/sdr-scan-songs.png)
 
 The «Песни» tab lists the songs of all jobs (except those with `save: none`): the
 artist, the title, the stations, the number of plays, the first and the last time. A
@@ -143,8 +205,6 @@ assembled when it starts to repeat, or when it ended without losses, and stored 
 «бегущая строка». With many lost packets a word may be missing, so
 the text is marked as not confirmed; scrolling by letters needs good reception.
 
-The page also shows the last 500 log lines since the add-on was started.
-
 ## The dongle stops responding
 
 Sometimes a dongle accepts commands but sends no data («нет данных от приёмника»),
@@ -154,16 +214,39 @@ and `watch` tries again after 10 seconds, then with a growing pause of at most
 job continues by itself. With several dongles set `device` to the serial number,
 otherwise the add-on does not know which one to reset.
 
-## How it works
+## Troubleshooting
 
-`rtl_sdr` captures a 2.4 MHz window, `sdr-core` (Rust) separates and demodulates
-its stations and decodes their RDS. The decoder looks one second ahead to find the
-carrier and the clock, and corrects errors by the reliability of every bit, so data
-appear about a second later.
-All stations of a window share one `gain`: a very strong station may make the
-weaker ones worse, so use `gain: best`.
+| Problem | What to do |
+|---|---|
+| `No supported devices found` | Check that the dongle is plugged in and visible in **Settings → System → Hardware**. |
+| `usb_claim_interface error` | Another program uses the dongle. Stop it, e.g. RTL-SDR TCP Server. |
+| «приёмник завис» | See above: the add-on resets the dongle; if it does not help, replug it. |
+| The station has a name but no songs | Many stations send songs only at times or never. Look at its texts in «История»: only what the station sends can be shown. |
+| Low quality | Move the antenna and run a job with `gain: tune`. Too much gain near strong stations is as bad as too little. |
+| Many stations without RDS after a scan | Strong stations produce false ones. They are left out after three surveys; raise `threshold_db` to find fewer. |
+| The page looks old after an update | Reload it in the browser. |
+
+When you open an [issue](https://github.com/pessom/hass-addons/issues), add the lines
+of the «Журнал» tab.
+
+## Limitations
+
+- The dongle receives about 2 MHz at once: distant stations take turns.
+- Songs are known only when the station sends them in RDS. There is no recognition by sound.
+- The page and the log messages are in Russian.
 
 ## Data
 
-The history is a SQLite database in the add-on data. It survives restarts and
-updates and is included in backups; the add-on is stopped while a backup is made.
+The history and the songs are in a SQLite database in the add-on data, `jobs.yaml` and
+the recordings of the `record` step are in the add-on config folder. They survive
+restarts and updates and are included in backups; the add-on is stopped while a backup
+is made. Delete recordings you do not need: they make backups large.
+
+The page is available only through Home Assistant (ingress), the add-on opens no ports.
+
+## How it works
+
+`rtl_sdr` captures a 2.4 MHz window, `sdr-core` (Rust) separates and demodulates its
+stations and decodes their RDS, and a Python application runs the jobs, puts texts
+and songs together and stores them. Details for developers are in
+[DEVELOPMENT.md](https://github.com/pessom/hass-addons/blob/main/sdr_scan_hass/DEVELOPMENT.md).

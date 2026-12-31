@@ -111,6 +111,10 @@ jobs:
     name: postfix_hass
     uses: ./.github/workflows/postfix_hass.yaml
 
+  sdr-scan:
+    name: sdr_scan_hass
+    uses: ./.github/workflows/sdr_scan_hass.yaml
+
   # The only check required to merge into main: add new jobs to `needs`
   passed:
     name: CI passed
@@ -119,6 +123,7 @@ jobs:
       - lint
       - upgrade
       - postfix
+      - sdr-scan
     runs-on: ubuntu-latest
     steps:
       - name: Check the results of all jobs

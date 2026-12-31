@@ -10,6 +10,7 @@
 | [Postfix](#postfix) | SMTP server and relay | aarch64, amd64 |
 | [RabbitMQ](#rabbitmq) | Message broker | amd64 |
 | [RTL-SDR TCP Server](#rtl-sdr-tcp-server) | An RTL-SDR dongle over the network | amd64 |
+| [SDR Scan](#sdr-scan) | History of songs and texts from FM radio (RDS) | aarch64, amd64 |
 
 ## Installation
 
@@ -165,17 +166,24 @@ Connect your SDR client to `<home-assistant-ip>:1234`.
 
 ### SDR Scan
 
-Job scheduler for an RTL-SDR dongle (including RTL-SDR Blog V4): scans the FM band, tunes to the stations it finds and stores their RDS data — station name, radio text, artist and title. Jobs are described in a YAML file, results are shown in the Home Assistant sidebar (ingress).
+Listens to FM radio with an RTL-SDR dongle (developed with RTL-SDR Blog V4) and keeps a history of station names, radio texts and songs received over RDS. Works offline.
+
+![Songs received by SDR Scan](docs/images/sdr-scan-songs.png)
+
+- Scans the FM band, receives all stations within 2 MHz at the same time
+- Own RDS decoder in Rust for weak stations
+- Songs with the number of plays, search and CSV download
+- Jobs in a YAML file: schedule, priorities, permanent listening
 
 **Supported architectures:** aarch64, amd64
 
 **Key configuration options:**
 - `device` — device index or serial number
-- `gain` — tuner gain in dB or `auto`
-- `ppm` — frequency correction in PPM
-- `history_days` — how long the history is kept
+- `gain` — tuner gain in dB, `auto`, or `best` to measure it for every station
+- `receiver` — `wideband` or `classic` (one station at a time)
+- `history_days` — how long the history is kept; songs are kept without a limit
 
-Jobs are kept in `jobs.yaml` in the add-on config folder. The dongle can be used by one program at a time: stop RTL-SDR TCP Server first. See [`sdr_scan_hass/DOCS.md`](sdr_scan_hass/DOCS.md).
+The page is in Russian and available in the Home Assistant sidebar (ingress). The dongle can be used by one program at a time: stop RTL-SDR TCP Server first. See [`sdr_scan_hass/DOCS.md`](sdr_scan_hass/DOCS.md) for the documentation and [`sdr_scan_hass/DEVELOPMENT.md`](sdr_scan_hass/DEVELOPMENT.md) for how it works inside.
 
 ---
 

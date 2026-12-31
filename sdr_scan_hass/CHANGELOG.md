@@ -1,5 +1,10 @@
 <!-- https://developers.home-assistant.io/docs/add-ons/presentation#keeping-a-changelog -->
 
+## 0.3.0-ha6
+
+- Documentation: quick start, examples of jobs, troubleshooting, limitations; a separate description for developers
+- Icon and logo
+
 ## 0.3.0-ha5
 
 - The list of songs can be limited to the last day, 7 or 30 days, e.g. to see the most played ones

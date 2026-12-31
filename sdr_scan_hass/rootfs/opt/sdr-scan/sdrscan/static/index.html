@@ -35,13 +35,15 @@
 <div class="filters">
 <label>Поиск <input id="song-search" type="search" maxlength="100" placeholder="исполнитель или название"></label>
 <label>Станция <select id="song-khz"><option value="">все</option></select></label>
+<label>Период <select id="song-days">
+<option value="">всё время</option><option value="1">сутки</option><option value="7">7 дней</option><option value="30">30 дней</option></select></label>
 <label>Порядок <select id="song-order">
 <option value="recent">сначала недавние</option><option value="plays">чаще всего</option><option value="first">сначала новые</option>
 <option value="artist">по исполнителю</option><option value="title">по названию</option></select></label>
 <a id="song-csv" href="api/songs.csv" download>Скачать CSV</a>
 </div>
 <div class="scroll"><table>
-<thead><tr><th>Исполнитель</th><th>Название</th><th>МГц</th><th>Проигрываний</th><th>Последний раз</th><th>Впервые</th></tr></thead>
+<thead><tr><th>Исполнитель</th><th>Название</th><th>МГц</th><th>Проигрываний</th><th>Последний раз</th><th>Впервые</th><th>Найти</th></tr></thead>
 <tbody id="songs"></tbody></table></div>
 <button id="song-more" type="button" hidden>Показать ещё</button></section>
 </div>

@@ -223,8 +223,10 @@ class Store:
         return int(self._all("SELECT id FROM songs WHERE key=?", (key,))[0]["id"])
 
     def songs(
-        self, search: str = "", khz: int | None = None, order: str = "recent", limit: int = -1
+        self, search: str = "", khz: int | None = None, order: str = "recent", limit: int = -1,
+        days: int | None = None,
     ) -> list[dict[str, Any]]:
+        """Песни и число проигрываний, при заданном days - только за последние дни."""
         where, args = ["1=1"], []
         for word in search.casefold().split():
             where.append("instr(fold(g.text), ?)")
@@ -232,14 +234,21 @@ class Store:
         if khz is not None:
             where.append("p.khz=?")
             args.append(khz)
+        if days is not None:
+            where.append("p.started>?")
+            args.append(time.time() - days * 86400)
         rows = self._all(
-            "SELECT g.id, g.text, g.artist, g.title, COUNT(*) AS plays, MIN(p.started) AS first, "
+            "SELECT g.id, g.text, g.artist, g.title, COUNT(*) AS plays, "
+            "(SELECT MIN(started) FROM plays WHERE song_id=g.id) AS first, "
             "MAX(p.started) AS last, GROUP_CONCAT(DISTINCT p.khz) AS khz "
             f"FROM plays p JOIN songs g ON g.id=p.song_id WHERE {' AND '.join(where)} "
             f"GROUP BY g.id ORDER BY {SONG_ORDER[order]}, g.id LIMIT ?", [*args, limit])
         for row in rows:
             row["khz"] = sorted(map(int, row["khz"].split(",")))
         return rows
+
+    def song_plays(self, song: int, limit: int = 200) -> list[dict[str, Any]]:
+        return self._all("SELECT khz, started FROM plays WHERE song_id=? ORDER BY started DESC LIMIT ?", (song, limit))
 
     def song_stations(self) -> list[dict[str, Any]]:
         return self._all("SELECT DISTINCT p.khz, s.name FROM plays p LEFT JOIN stations s ON s.khz=p.khz ORDER BY p.khz")

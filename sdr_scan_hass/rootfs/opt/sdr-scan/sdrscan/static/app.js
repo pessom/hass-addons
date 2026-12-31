@@ -123,24 +123,67 @@ function renderRecords(records) {
 }
 let songLimit = 100;
 let songRequest = 0;
+let openSong = null; // песня, у которой раскрыты проигрывания
 function songQuery() {
   const q = new URLSearchParams({ order: $("song-order").value });
   if ($("song-search").value.trim()) q.set("q", $("song-search").value.trim());
   if ($("song-khz").value) q.set("khz", $("song-khz").value);
+  if ($("song-days").value) q.set("days", $("song-days").value);
   return q;
+}
+function songButton(song) {
+  const b = document.createElement("button"), opened = song.id === openSong;
+  // Без исполнителя неизвестно, что в тексте название, поэтому он показан целиком
+  Object.assign(b, { type: "button", className: "link", id: `song-${song.id}`, textContent: song.artist ? song.title || song.text : song.text });
+  b.setAttribute("aria-expanded", opened);
+  b.addEventListener("click", () => { openSong = opened ? null : song.id; loadSongs().catch((e) => showError(e.message)); });
+  return b;
+}
+function searchLinks(song) {
+  const box = document.createElement("span"), words = song.text.replace(/\s+[-–]\s+/g, " ");
+  const links = {
+    YouTube: `https://www.youtube.com/results?${new URLSearchParams({ search_query: words })}`,
+    Spotify: `https://open.spotify.com/search/${encodeURIComponent(words)}`,
+  };
+  Object.entries(links).forEach(([name, href], index) => {
+    const link = document.createElement("a");
+    Object.assign(link, { href, target: "_blank", rel: "noopener noreferrer", textContent: name });
+    box.append(index ? " " : "", link);
+  });
+  return box;
+}
+function playsRow(song, plays) {
+  const row = document.createElement("tr"), td = cell("", "plays"), days = new Map();
+  for (const p of plays) {
+    const date = new Date(p.started * 1000), day = date.toLocaleDateString("ru", { weekday: "short", day: "numeric", month: "long", year: "numeric" });
+    const at = date.toLocaleTimeString("ru", { hour: "2-digit", minute: "2-digit" });
+    days.set(day, [...(days.get(day) || []), song.khz.length > 1 ? `${at} (${mhz(p.khz)})` : at]);
+  }
+  td.colSpan = 8;
+  td.append(...[...days].map(([day, times]) => {
+    const line = document.createElement("div");
+    line.textContent = `${day}: ${times.reverse().join(", ")}`;
+    return line;
+  }));
+  row.append(td);
+  return row;
 }
 async function loadSongs() {
   const q = songQuery(), number = ++songRequest;
   $("song-csv").href = `api/songs.csv?${q}`;
-  const found = Boolean(q.get("q") || q.get("khz"));
+  const found = Boolean(q.get("q") || q.get("khz") || q.get("days"));
   q.set("limit", songLimit);
   const page = await get(`api/songs?${q}`);
+  const place = page.songs.findIndex((s) => s.id === openSong);
+  const plays = place < 0 ? [] : await get(`api/songs/${openSong}/plays`);
   if (number !== songRequest) return; // пока ждали ответ, фильтр изменился
-  // Без исполнителя неизвестно, что в тексте название, поэтому он показан целиком
+  const focused = document.activeElement.id; // таблица строится заново
   fill("songs", page.songs.map((s) => [
-    cell(s.artist), cell(s.artist ? s.title || s.text : s.text), cell(s.khz.map(mhz).join(", "), "num"),
-    cell(s.plays, "num"), cell(time(s.last), "num"), cell(time(s.first), "num"),
+    cell(s.artist), cell(songButton(s)), cell(s.khz.map(mhz).join(", "), "num"),
+    cell(s.plays, "num"), cell(time(s.last), "num"), cell(time(s.first), "num"), cell(searchLinks(s), "num"),
   ]), found ? "Ничего не найдено" : "Песен пока нет");
+  if (place >= 0) $("songs").rows[place].after(playsRow(page.songs[place], plays));
+  if (focused.startsWith("song-")) $(focused)?.focus({ preventScroll: true });
   $("song-more").hidden = !page.more;
   fillSelect($("song-khz"), page.stations.map((s) => new Option(`${mhz(s.khz)} ${s.name || ""}`, s.khz)));
 }
@@ -221,6 +264,7 @@ let typing = 0;
 const changeSongs = () => { songLimit = 100; return loadSongs().catch((e) => showError(e.message)); };
 $("song-search").addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(changeSongs, 250); });
 $("song-khz").addEventListener("change", changeSongs);
+$("song-days").addEventListener("change", changeSongs);
 $("song-order").addEventListener("change", changeSongs);
 $("song-more").addEventListener("click", () => { songLimit += 100; loadSongs().catch((e) => showError(e.message)); });
 const change = () => loadMessages(false).catch((e) => showError(e.message));

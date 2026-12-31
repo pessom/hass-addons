@@ -78,7 +78,8 @@ def _songs(request: web.Request, limit: int) -> list[dict[str, Any]]:
     if order not in SONG_ORDER:
         raise web.HTTPBadRequest(text=f"order: допустимо {', '.join(SONG_ORDER)}")
     return request.app[APP].store.songs(
-        request.query.get("q", "")[:100], _integer(request, "khz", None, 0, 10**6), order, limit)
+        request.query.get("q", "")[:100], _integer(request, "khz", None, 0, 10**6), order, limit,
+        _integer(request, "days", None, 1, 36_500))
 
 
 async def songs(request: web.Request) -> web.Response:
@@ -86,6 +87,10 @@ async def songs(request: web.Request) -> web.Response:
     found = _songs(request, limit + 1)
     return web.json_response({
         "songs": found[:limit], "more": len(found) > limit, "stations": request.app[APP].store.song_stations()})
+
+
+async def song_plays(request: web.Request) -> web.Response:
+    return web.json_response(request.app[APP].store.song_plays(int(request.match_info["id"])))
 
 
 def _csv_text(value: str | None) -> str:
@@ -174,6 +179,7 @@ def create_web(app: App, allow: frozenset[str] = frozenset()) -> web.Application
     server.router.add_get("/api/messages", messages)
     server.router.add_get("/api/songs", songs)
     server.router.add_get("/api/songs.csv", songs_csv)
+    server.router.add_get(r"/api/songs/{id:\d{1,15}}/plays", song_plays)
     server.router.add_get("/api/runs", runs)
     server.router.add_get("/api/log", journal)
     server.router.add_get("/api/records", records)

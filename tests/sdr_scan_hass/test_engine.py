@@ -397,7 +397,11 @@ def test_web(tmp_path):
             answer = await (await c.get("/api/songs?limit=1&order=artist")).json()
             assert [s["text"] for s in answer["songs"]] == ["=1+1; - Утро"] and answer["more"]
             assert [s["khz"] for s in answer["stations"]] == [91_200, 101_200]
-            table = await c.get("/api/songs.csv?q=утро")
+            plays = await (await c.get(f"/api/songs/{answer['songs'][0]['id']}/plays")).json()
+            assert [p["khz"] for p in plays] == [101_200]
+            assert len((await (await c.get("/api/songs?days=7")).json())["songs"]) == 2
+            assert (await c.get("/api/songs/x/plays")).status == 404 and (await c.get("/api/songs?days=0")).status == 400
+            table = await c.get("/api/songs.csv?q=утро&days=1")
             assert "attachment" in table.headers["Content-Disposition"]
             head, row = (await table.read()).decode("utf-8-sig").splitlines()
             assert head.startswith("Исполнитель;Название") and row.startswith("\"'=1+1;\";Утро;101.2;1;20")

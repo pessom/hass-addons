@@ -1,4 +1,5 @@
 import random
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -383,7 +384,15 @@ def test_plays_are_counted():
     assert [s["artist"] for s in store.songs(order="artist")] == ["Sombr", "Анна"]
     assert len(store.songs(limit=1)) == 1 and [s["khz"] for s in store.song_stations()] == [88_500, 102_300]
     store.purge(1)
-    assert len(store.songs()) == 2
+    assert len(store.songs()) == 2 and store.songs(days=1) == []
+    now = time.time()
+    store.add_play(102_300, song, now - 3 * 86400)
+    store.add_play(102_300, song, now - 100)
+    assert [[s["plays"] for s in store.songs(days=d)] for d in (1, 7)] == [[1], [2]]
+    recent, = store.songs(days=7)
+    assert recent["first"] == 1000  # впервые - за всё время
+    assert [round(now - p["started"]) for p in store.song_plays(recent["id"])][:2] == [100, 3 * 86400]
+    assert len(store.song_plays(recent["id"])) == 5 and len(store.song_plays(recent["id"], 2)) == 2
 
 
 def test_artist_may_come_later():

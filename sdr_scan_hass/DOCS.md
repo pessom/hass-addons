@@ -119,6 +119,10 @@ same station. Songs that could not be confirmed are only in the history. When a
 station does not tell which part of the text is the artist, the whole text is shown
 as the title.
 
+Click a title to see when the song was played (the last 200 plays). For the most
+played songs of a period choose «Период» and the order «чаще всего». The YouTube and
+Spotify links open a search on these sites; nothing is sent to them until you click.
+
 «Скачать CSV» saves the list with the current filter (UTF-8, separated by semicolons).
 Songs are stored in the database of the add-on and included in its backups; they are
 deleted together with the add-on data.

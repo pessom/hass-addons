@@ -1,5 +1,10 @@
 <!-- https://developers.home-assistant.io/docs/add-ons/presentation#keeping-a-changelog -->
 
+## 0.3.0-ha5
+
+- The list of songs can be limited to the last day, 7 or 30 days, e.g. to see the most played ones
+- A click on a song shows when it was played, links find it on YouTube and Spotify
+
 ## 0.3.0-ha4
 
 - List of songs with the number of plays, search and CSV download; songs are kept without a time limit, those received earlier are taken from the history

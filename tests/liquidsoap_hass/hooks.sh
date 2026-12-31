@@ -36,7 +36,7 @@ tone("/share/radio/evening/tone-c.wav", 880)
 # Extra streams and a schedule slot that is always active
 adjust_options() {
     jq '.streams.aac = true | .streams.opus = true
-        | .schedule = [{name: "evening", folder: "/share/radio/evening", start: "00:00", end: "24:00"}]'
+        | .schedule = [{name: "evening", folder: "/share/radio/evening", days: "mon-sun", start: "00:00", end: "24:00"}]'
 }
 
 api() {
@@ -65,6 +65,7 @@ write_data() {
     local path
     local page
     local ip
+    local status
     docker exec "${ctr}" cat /data/secrets/api_token > "${WORK_DIR}/api_token"
     docker exec "${ctr}" cat /data/secrets/admin_password > "${WORK_DIR}/admin_password"
 
@@ -79,9 +80,13 @@ write_data() {
     fi
 
     # The always active slot selects the "evening" playlist
-    api "${ctr}" http://127.0.0.1:8010/api/status \
-        | jq -e '.playlist == "evening" and (.playlists | index("music") != null)' > /dev/null \
-        || return 1
+    status=$(api "${ctr}" http://127.0.0.1:8010/api/status) || return 1
+    jq -e '.playlist == "evening" and (.playlists | index("music") != null)' \
+        <<< "${status}" > /dev/null || {
+        echo "the schedule did not select the evening playlist: ${status}" >&2
+        docker exec "${ctr}" sh -c 'date; cat /run/liquidsoap/config.json' >&2
+        return 1
+    }
 
     # Queue a track, skip, then force the main playlist (kept in /data)
     api "${ctr}" -X POST "http://127.0.0.1:8010/api/queue?file=radio/music/tone-b.wav" \

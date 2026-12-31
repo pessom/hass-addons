@@ -31,10 +31,10 @@ jobs:
           - rtlsdr_hass
     steps:
       - name: Check out the repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Home Assistant add-on linter
-        uses: frenck/action-addon-linter@v2
+        uses: frenck/action-addon-linter@479f4f053b96ed00a83ce2c7d8f858e22475aa98  # v2.21.3
         with:
           path: "./${{ matrix.addon }}"
 
@@ -93,7 +93,7 @@ jobs:
             runner: ubuntu-24.04-arm
     steps:
       - name: Check out the repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
 
@@ -105,3 +105,22 @@ jobs:
               || github.event.before || 'origin/main' }}
           ARCH: ${{ matrix.arch }}
         run: tests/addon_upgrade.sh "${{ matrix.addon }}"
+
+  postfix:
+    name: postfix_hass
+    uses: ./.github/workflows/postfix_hass.yaml
+
+  # The only check required to merge into main: add new jobs to `needs`
+  passed:
+    name: CI passed
+    if: always()
+    needs:
+      - lint
+      - upgrade
+      - postfix
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the results of all jobs
+        env:
+          FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}
+        run: '[[ "${FAILED}" == "false" ]]'

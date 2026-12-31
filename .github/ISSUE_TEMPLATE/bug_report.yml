@@ -1,0 +1,55 @@
+---
+name: Bug report
+description: An add-on does not start or does not work as documented
+labels: [bug]
+body:
+  - type: dropdown
+    id: addon
+    attributes:
+      label: Add-on
+      options:
+        - ClickHouse
+        - Liquidsoap
+        - Postfix
+        - RabbitMQ
+        - RTL-SDR TCP Server
+        - Other / not sure
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Add-on version
+      placeholder: 3.11.8-ha1
+    validations:
+      required: true
+  - type: dropdown
+    id: arch
+    attributes:
+      label: Architecture
+      options:
+        - amd64
+        - aarch64
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happens and what did you expect
+      description: Add the steps to reproduce it.
+    validations:
+      required: true
+  - type: textarea
+    id: options
+    attributes:
+      label: Add-on configuration
+      description: Remove passwords, tokens and addresses.
+      render: yaml
+  - type: textarea
+    id: log
+    attributes:
+      label: Add-on log
+      description: The Log tab of the add-on. Check that it has no private data.
+      render: text
+    validations:
+      required: true

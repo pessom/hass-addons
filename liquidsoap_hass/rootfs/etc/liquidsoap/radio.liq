@@ -261,10 +261,19 @@ radio =
           log.important(label="live", "Live DJ disconnected")
         end
     )
-    # Registered here, before the streams start, so the page and the live
-    # input share one harbor server on the port
-    harbor.http.register(port=cfg.live.port, method="GET", "/", live_page)
-    harbor.http.register(port=cfg.live.port, method="GET", "/live", live_page)
+    # The page and the live input share the port. Liquidsoap fails with "address
+    # in use" when both open it at the same moment, so the page is added a second
+    # after the live input has started.
+    def add_live_page() =
+      harbor.http.register(port=cfg.live.port, method="GET", "/", live_page)
+      harbor.http.register(port=cfg.live.port, method="GET", "/live", live_page)
+    end
+    thread.when(
+      every=0.5,
+      once=true,
+      {live.is_up()},
+      fun () -> thread.run(delay=1., add_live_page)
+    )
     (fallback(id="live_fallback", track_sensitive=false, [live, automation])
     :
       source

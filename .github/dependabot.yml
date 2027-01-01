@@ -15,12 +15,6 @@ updates:
           - minor
           - patch
 
-  # Image used while building the ClickHouse add-on. Merged by hand: the version
-  # of the add-on must be bumped too. Base images in build.yaml and application
-  # versions in ARG are not supported by Dependabot.
-  - package-ecosystem: docker
-    directory: /clickhouse_hass
-    schedule:
-      interval: monthly
-    cooldown:
-      default-days: 7
+  # Not covered on purpose: the image in clickhouse_hass/Dockerfile only provides
+  # libraries of a fixed version and is updated together with ClickHouse. Base
+  # images in build.yaml and versions in ARG are not supported by Dependabot.
